@@ -4,7 +4,7 @@ mod foreign;
 
 use crate::{
     Result, content,
-    downloads::{local_path, matches_file},
+    downloads::{local_path, matches_file, sha256},
     launch::Cancel,
     storage::{self, Entry, atomic_write, exclusive, instance_dir, new_id},
     visuals,
@@ -14,7 +14,7 @@ use lolymc_core::{
     content::{Issue, Kind, Origin, analyze},
     install::Checksum,
     loader::Loader,
-    transfer::{Mode, check_components, incompatible_mods},
+    transfer::{Mode, check_capacity, check_components, incompatible_mods},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -26,7 +26,11 @@ const CHANGED: &str = "Состав или настройки сборки из�
 
 #[derive(Debug)]
 enum Source {
-    Local { root: PathBuf, entry: Box<Entry> },
+    Local {
+        root: PathBuf,
+        entry: Box<Entry>,
+        records: [Option<Checksum>; 2],
+    },
     Foreign(foreign::Metadata),
 }
 
@@ -46,13 +50,14 @@ pub struct Plan {
     managed: BTreeMap<String, Managed>,
     disable: BTreeSet<String>,
     cover: Option<Vec<u8>>,
+    settings: BTreeMap<String, Checksum>,
     pub name: String,
     pub notes: Vec<String>,
     pub issues: Vec<Issue>,
     pub after_disabling: Vec<Issue>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Outcome {
     Created(Box<Entry>),
     Exported(PathBuf),
@@ -72,6 +77,25 @@ fn lock(dir: &Path) -> Result<File> {
     Ok(guard)
 }
 
+/// The portable record and content registry are not copied as files, but
+/// changing either one invalidates the settings/provenance in the preview.
+fn records(directory: &Path, cancel: &Cancel) -> Result<[Option<Checksum>; 2]> {
+    let read = |name| -> Result<_> {
+        let path = local_path(directory, name)?;
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        if !path.is_file() {
+            return Err(CHANGED.into());
+        }
+        Ok(Some(sha256(&path, cancel)?))
+    };
+    Ok([
+        read("lolymc.instance.toml")?,
+        read(".lolymc-content/state.json")?,
+    ])
+}
+
 impl Plan {
     pub fn duplicate(
         root: &Path,
@@ -79,13 +103,27 @@ impl Plan {
         loader: Option<Loader>,
         cancel: &Cancel,
     ) -> Result<Self> {
+        Self::duplicate_as(root, entry, &entry.version, loader, cancel)
+    }
+
+    /// Changing game or loader is always an independent clone. No component
+    /// is installed or executed by the preview or by the copy.
+    pub fn duplicate_as(
+        root: &Path,
+        entry: &Entry,
+        game: &str,
+        loader: Option<Loader>,
+        cancel: &Cancel,
+    ) -> Result<Self> {
         cancel.check()?;
-        check_components(&entry.version, loader.as_ref())?;
+        check_components(&entry.version, None)?;
+        check_components(game, loader.as_ref())?;
         let directory = instance_dir(root, entry)?;
         let _guard = lock(&directory)?;
         let mut target = entry.clone();
         target.id = new_id();
         target.favorite = false;
+        target.version = game.to_owned();
         target.loader = loader;
         target.validate()?;
         let name = format!(
@@ -93,13 +131,23 @@ impl Plan {
             entry.name.chars().take(72).collect::<String>().trim_end()
         );
         let inventory = Inventory::game(&directory, Mode::Clone, cancel)?;
+        let records = records(&directory, cancel)?;
+        let mut notes = vec!["Копия сохранит миры, моды, скриншоты и настройки. История откатов, кэш и журналы останутся у исходной сборки.".into()];
+        if entry.version != target.version || entry.loader != target.loader {
+            notes.push("Открытие мира с другой версией игры или набором модов может необратимо изменить его. Проверьте копию перед игрой.".into());
+        }
         let mut plan = Self {
-            source: Source::Local { root: root.into(), entry: Box::new(entry.clone()) },
+            source: Source::Local {
+                root: root.into(),
+                entry: Box::new(entry.clone()),
+                records,
+            },
             directory,
             target: Some(target),
             inventory,
             name,
-            notes: vec!["Копия сохранит миры, моды, скриншоты и настройки. История откатов, кэш и журналы останутся у исходной сборки.".into()],
+            notes,
+            settings: BTreeMap::new(),
             managed: BTreeMap::new(),
             disable: BTreeSet::new(),
             cover: None,
@@ -114,8 +162,7 @@ impl Plan {
     /// separate export. Never choose a different Minecraft version for it.
     pub fn import(chosen: &Path, personal_only: bool, cancel: &Cancel) -> Result<Self> {
         cancel.check()?;
-        let metadata = foreign::Metadata::read(chosen)?;
-        let description = metadata.describe();
+        let (metadata, description) = foreign::Metadata::read(chosen)?;
         let directory = metadata.directory.clone();
         let target = description.entry.filter(|_| !personal_only);
         let mode = if target.is_some() {
@@ -123,8 +170,13 @@ impl Plan {
         } else {
             Mode::Personal
         };
-        let inventory = Inventory::game(&directory, mode, cancel)?;
-        let mut notes = description.notes;
+        let mut inventory = Inventory::game(&directory, mode, cancel)?;
+        let mut notes = if personal_only {
+            Vec::new()
+        } else {
+            description.notes
+        };
+        let settings = foreign::filter_settings(&directory, &mut inventory, cancel, &mut notes)?;
         let cover = if target.is_some() {
             match visuals::foreign_cover(&metadata.parent, description.icon.as_deref()) {
                 Ok(data) => data,
@@ -143,6 +195,7 @@ impl Plan {
             target,
             inventory,
             name: description.name,
+            settings,
             notes,
             managed: BTreeMap::new(),
             disable: BTreeSet::new(),
@@ -204,7 +257,7 @@ impl Plan {
 
     pub fn source_entry(&self) -> Option<(&Path, &Entry)> {
         match &self.source {
-            Source::Local { root, entry } => Some((root, entry)),
+            Source::Local { root, entry, .. } => Some((root, entry)),
             Source::Foreign(_) => None,
         }
     }
@@ -228,27 +281,48 @@ impl Plan {
         self.inventory.bytes
     }
     pub fn has_cover(&self) -> bool {
-        self.cover.is_some()
+        self.cover.is_some() || self.files().any(|(path, _)| path == ".lolymc-cover.png")
     }
+    /// Only decodes the normalized PNG produced locally by foreign_cover.
+    pub fn foreign_preview(&self) -> Option<visuals::Pixels> {
+        image::load_from_memory_with_format(self.cover.as_deref()?, image::ImageFormat::Png)
+            .ok()
+            .map(|img| img.thumbnail(320, 180).into_rgba8())
+    }
+
+    pub fn cover_bytes(&self) -> u64 {
+        self.cover.as_ref().map_or(0, |v| v.len() as u64)
+    }
+
     pub fn incompatible(&self) -> &BTreeSet<String> {
         &self.disable
     }
 
-    fn confirm_source(&self) -> Result<Option<File>> {
+    fn confirm_source(&self, cancel: &Cancel) -> Result<()> {
         match &self.source {
-            Source::Local { root, entry } => {
-                if self.directory != instance_dir(root, entry)? {
+            Source::Local {
+                root,
+                entry,
+                records: before,
+            } => {
+                if self.directory != instance_dir(root, entry)?
+                    || *before != records(&self.directory, cancel)?
+                {
                     return Err(CHANGED.into());
                 }
-                Ok(Some(lock(&self.directory)?))
             }
             Source::Foreign(original) => {
-                if &foreign::Metadata::read(&self.directory)? != original {
+                let (metadata, description) = foreign::Metadata::read(&original.chosen)?;
+                if metadata != *original
+                    || (self.cover.is_some()
+                        && visuals::foreign_cover(&metadata.parent, description.icon.as_deref())?
+                            != self.cover)
+                {
                     return Err(CHANGED.into());
                 }
-                Ok(None)
             }
         }
+        Ok(())
     }
 
     /// All mutations below are confined to a private, disposable directory.
@@ -299,10 +373,16 @@ impl Plan {
         mut report: impl FnMut(Progress),
     ) -> Result<Outcome> {
         cancel.check()?;
-        let _guard = self.confirm_source()?;
+        let _guard = if matches!(self.source, Source::Local { .. }) {
+            Some(lock(&self.directory)?)
+        } else {
+            None
+        };
+        self.confirm_source(cancel)?;
         let mut entry = self.target.clone();
         if let Some(target) = &mut entry {
             target.name = name.trim().into();
+            target.root = storage::path_string(root)?;
             target.validate()?;
         } else if self.count() == 0 {
             return Err("В этой сборке нет миров или скриншотов для переноса.".into());
@@ -334,10 +414,18 @@ impl Plan {
         } else {
             (root.to_owned(), root.join(format!("LolyMC-{}", new_id())))
         };
+        if parent.try_exists()? && parent.canonicalize()?.starts_with(&original) {
+            return Err("Папка назначения не может находиться в исходной сборке.".into());
+        }
         if dest.try_exists()? {
             return Err("Папка назначения уже существует. Проверьте сборку заново.".into());
         }
         fs::create_dir_all(&parent)?;
+        check_capacity(
+            fs2::available_space(&parent)?,
+            self.bytes(),
+            self.cover_bytes(),
+        )?;
         let stage = tempfile::Builder::new()
             .prefix(".transfer-")
             .tempdir_in(&parent)?;
@@ -353,11 +441,13 @@ impl Plan {
             self.finish(&dir, disable, cancel)?;
             storage::write_record(stage.path(), target)?;
         }
-        if let Source::Foreign(original) = &self.source
-            && &foreign::Metadata::read(&self.directory)? != original
-        {
-            return Err(CHANGED.into());
+        for (path, checksum) in &self.settings {
+            cancel.check()?;
+            if !matches_file(&local_path(&dir, path)?, checksum, None, cancel)? {
+                return Err(CHANGED.into());
+            }
         }
+        self.confirm_source(cancel)?;
         cancel.check()?;
         rename_new(&dir, &dest)?;
         Ok(match entry {

@@ -9,7 +9,7 @@ use crate::{
 use lolymc_core::{install::Checksum, launch::safe_relative, transfer::Mode};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs::{self, File, Metadata},
     io::{Read, Write},
     path::Path,
@@ -56,6 +56,7 @@ pub struct Inventory {
     mode: Option<Mode>,
     session: Option<Stamp>,
     sessions: BTreeMap<String, Stamp>,
+    excluded: BTreeSet<String>,
     pub skipped: usize,
     pub bytes: u64,
     pub files: u64,
@@ -105,9 +106,27 @@ impl Inventory {
             .map(|(name, stamp)| (name.as_str(), stamp.bytes))
     }
 
+    /// Keep potentially sensitive foreign settings out of both the staging
+    /// directory and the preview. Reapply the same decisions to the final scan.
+    pub(crate) fn exclude(&mut self, files: BTreeSet<String>) {
+        if files.is_empty() {
+            return;
+        }
+        self.paths.retain(|(name, stamp)| {
+            if stamp.directory || !files.contains(name) {
+                return true;
+            }
+            self.files -= 1;
+            self.bytes -= stamp.bytes;
+            self.skipped += 1;
+            false
+        });
+        self.excluded.extend(files);
+    }
+
     /// Keep all existing Java session locks until every file is verified.
     /// A newly created session.lock invalidates the final inventory as well.
-    fn lock_sessions(&self, source: &Path, cancel: &Cancel) -> Result<Vec<File>> {
+    pub(crate) fn lock_sessions(&self, source: &Path, cancel: &Cancel) -> Result<Vec<File>> {
         let mut guards = Vec::new();
         if self.mode.is_some() {
             for (name, stamp) in &self.paths {
@@ -310,7 +329,9 @@ impl Inventory {
             total: self.bytes,
         });
         // Catch files added/removed mid-copy and any writes after a file was read.
-        if self != &Self::inspect(source, self.world, self.mode, cancel)? {
+        let mut current = Self::inspect(source, self.world, self.mode, cancel)?;
+        current.exclude(self.excluded.clone());
+        if self != &current {
             return Err(CHANGED.into());
         }
         cancel.check()?;

@@ -1,13 +1,18 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod art;
+mod brand;
 mod content;
 mod diagnostics;
 mod forms;
+mod icons;
 mod installer;
 mod modrinth;
 mod packs;
+mod relocate;
+mod transfer;
 mod ui;
+mod visuals;
 mod worlds;
 use forms::{Change, Form};
 use iced::{Element, Task, Theme};
@@ -19,16 +24,25 @@ use lolymc_runtime::{
 use std::{collections::VecDeque, path::Path};
 
 fn main() -> iced::Result {
-    iced::application(App::new, App::update, App::view)
-        .title("LolyMC")
-        .subscription(App::subscription)
-        .window(iced::window::Settings {
-            size: iced::Size::new(1160., 760.),
-            min_size: Some(iced::Size::new(920., 620.)),
-            ..Default::default()
-        })
-        .theme(|_: &App| Theme::Dark)
-        .run()
+    iced::application(
+        || {
+            let mut app = App::new();
+            let task = app.refresh_visuals();
+            (app, task)
+        },
+        App::update,
+        App::view,
+    )
+    .title("LolyMC")
+    .subscription(App::subscription)
+    .window(iced::window::Settings {
+        size: iced::Size::new(1160., 760.),
+        icon: icons::window_icon(),
+        min_size: Some(iced::Size::new(920., 620.)),
+        ..Default::default()
+    })
+    .theme(|_: &App| Theme::Dark)
+    .run()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,6 +59,9 @@ enum Page {
     Diagnostics,
     Packs,
     Modrinth,
+    Transfer,
+    Relocate,
+    Profiles,
 }
 
 #[derive(Clone, Debug)]
@@ -52,6 +69,9 @@ enum Msg {
     Go(Page),
     Select(usize),
     Search(String),
+    Find,
+    Resize(f32),
+    LibraryPage(usize),
     Layout(bool),
     Edit(Change),
     Submit,
@@ -65,6 +85,11 @@ enum Msg {
     Diagnostics(diagnostics::Action),
     Packs(packs::Action),
     Modrinth(modrinth::Action),
+    Transfer(transfer::Action),
+    Relocate(relocate::Action),
+    StartTransfer(bool),
+    StartRelocate(bool),
+    Visuals(visuals::Action),
     Dropped(std::path::PathBuf),
     FlushDrops,
     BrowseRoot,
@@ -85,14 +110,19 @@ struct App {
     diagnostics: diagnostics::State,
     packs: packs::State,
     modrinth: modrinth::State,
+    transfer: transfer::State,
+    relocate: relocate::State,
+    visuals: visuals::State,
     dropped: Vec<std::path::PathBuf>,
-    store: Option<Store>,
+    store: Option<std::sync::Arc<Store>>,
     storage_error: String,
     demo: bool,
     page: Page,
     data: Library,
     form: Form,
     query: String,
+    offset: usize,
+    width: f32,
     favorites: bool,
     job: Option<Cancel>,
     running: bool,
@@ -123,8 +153,9 @@ impl App {
         let (store, state) = Store::local()?;
         let first = state.is_none();
         let data = state.unwrap_or(store.initial()?);
+        lolymc_runtime::relocate::recover(&store, &data)?;
         let mut app = Self::empty(data);
-        app.store = Some(store);
+        app.store = Some(store.into());
         if first {
             app.go(Page::Welcome)
         } else if let Err(e) = app.rescan() {
@@ -141,6 +172,9 @@ impl App {
             diagnostics: Default::default(),
             packs: Default::default(),
             modrinth: Default::default(),
+            transfer: Default::default(),
+            relocate: Default::default(),
+            visuals: Default::default(),
             dropped: vec![],
             store: None,
             storage_error: String::new(),
@@ -148,6 +182,8 @@ impl App {
             page: Page::Library,
             form: Form::default(),
             query: String::new(),
+            offset: 0,
+            width: 1160.,
             favorites: false,
             job: None,
             running: false,
@@ -232,6 +268,12 @@ impl App {
             Page::Details if self.current().is_none() => return,
             _ => {}
         }
+        if page == Page::Library && self.page != Page::Details
+            || page == Page::Details
+            || self.page == Page::Library
+        {
+            self.offset = 0;
+        }
         self.page = page;
         self.query.clear();
     }
@@ -240,6 +282,9 @@ impl App {
         if !self.demo {
             let settings = item.settings(&next.defaults());
             storage::write_record(Path::new(&settings.root), &item)?;
+        }
+        if !item.overrides.profile.is_empty() && !next.profiles.contains(&item.overrides.profile) {
+            next.profiles.push(item.overrides.profile.clone());
         }
         next.selected = Some(item.id.clone());
         if let Some(existing) = next.instances.iter_mut().find(|i| i.id == item.id) {
@@ -284,6 +329,18 @@ impl App {
     }
     fn subscription(&self) -> iced::Subscription<Msg> {
         iced::event::listen_with(|event, status, _| match event {
+            iced::Event::Window(iced::window::Event::Resized(size)) => {
+                Some(Msg::Resize(size.width))
+            }
+            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Character(letter),
+                modifiers,
+                ..
+            }) if modifiers.command() => match letter.as_str() {
+                "f" | "а" => Some(Msg::Find),
+                "n" | "т" => Some(Msg::Go(Page::Create)),
+                _ => None,
+            },
             iced::Event::Window(iced::window::Event::FileDropped(path)) => Some(Msg::Dropped(path)),
             iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key: iced::keyboard::Key::Named(key),
@@ -294,6 +351,8 @@ impl App {
                 match key {
                     Named::Tab => Some(Msg::Focus(modifiers.shift())),
                     Named::Escape => Some(Msg::Back),
+                    Named::ArrowLeft if modifiers.alt() => Some(Msg::Back),
+                    Named::F5 => Some(Msg::Rescan),
                     _ => None,
                 }
             }
@@ -301,19 +360,48 @@ impl App {
         })
     }
     fn update(&mut self, msg: Msg) -> Task<Msg> {
-        match self.handle(msg) {
-            Ok(task) => task,
-            Err(e) => {
-                self.storage_error = e.to_string();
-                Task::none()
-            }
+        let before = self.page;
+        let page_turn = matches!(msg, Msg::LibraryPage(_));
+        let task = self.handle(msg).unwrap_or_else(|e| {
+            self.storage_error = e.to_string();
+            Task::none()
+        });
+        if before != self.page || page_turn {
+            self.visuals.discard();
+            Task::batch([
+                task,
+                self.refresh_visuals(),
+                iced::widget::operation::snap_to(
+                    "page",
+                    iced::widget::operation::RelativeOffset::START,
+                ),
+            ])
+        } else {
+            task
         }
     }
     fn handle(&mut self, msg: Msg) -> RuntimeResult<Task<Msg>> {
         if self.store.is_none() && !self.demo {
             return Ok(Task::none());
         }
-        if !matches!(msg, Msg::Progress(_)) {
+        if self.relocate.publishing()
+            && matches!(
+                msg,
+                Msg::Submit
+                    | Msg::Select(_)
+                    | Msg::Favorite
+                    | Msg::Rescan
+                    | Msg::SwitchProfile(_)
+                    | Msg::Layout(_)
+                    | Msg::Visuals(visuals::Action::Add | visuals::Action::Confirm)
+            )
+        {
+            return Err("Дождитесь сохранения изменений в библиотеке.".into());
+        }
+        if self.page == Page::Welcome && matches!(msg, Msg::Find | Msg::Go(_) | Msg::Rescan) {
+            return Ok(Task::none());
+        }
+        if !matches!(msg, Msg::Progress(_) | Msg::Visuals(_) | Msg::Resize(_)) {
             self.storage_error.clear();
         }
         match msg {
@@ -329,14 +417,23 @@ impl App {
                 }
             }
             Msg::Install(action) => return Ok(self.install_action(action)),
+            Msg::StartTransfer(duplicate) if !self.demo => return Ok(self.open_transfer(duplicate)),
+            Msg::StartRelocate(trash) if !self.demo => return Ok(self.open_relocate(trash)),
+            Msg::StartTransfer(_) | Msg::StartRelocate(_) => {}
+            Msg::Transfer(action) => return Ok(self.transfer_action(action)),
+            Msg::Relocate(action) => return Ok(self.relocate_action(action)),
+            Msg::Visuals(action) => return Ok(self.visuals_action(action)),
             Msg::Content(action) => return Ok(self.content_action(action)),
             Msg::Worlds(action) => return Ok(self.worlds_action(action)),
             Msg::Diagnostics(action) => return Ok(self.diagnostics_action(action)),
             Msg::Modrinth(action) => return Ok(self.modrinth_action(action)),
             Msg::Packs(action) => return Ok(self.packs_action(action)),
+            Msg::Back if self.visuals.discard() => {}
             Msg::Back => match self.page {
                 Page::Welcome | Page::Library => {}
-                Page::Edit | Page::Worlds | Page::Content | Page::Diagnostics => self.go(Page::Details),
+                Page::Edit | Page::Worlds | Page::Content | Page::Diagnostics => {
+                    self.go(Page::Details)
+                }
                 _ => self.go(Page::Library),
             },
             Msg::Focus(reverse) => {
@@ -360,6 +457,29 @@ impl App {
             Msg::Dropped(_) => {}
             Msg::FlushDrops => {
                 let mut paths = std::mem::take(&mut self.dropped);
+                if let [path] = paths.as_slice()
+                    && matches!(self.page, Page::Profiles | Page::Details)
+                    && path.extension().is_some_and(|s| {
+                        ["png", "jpg", "jpeg"]
+                            .iter()
+                            .any(|v| s.eq_ignore_ascii_case(v))
+                    })
+                {
+                    return Ok(self.drop_picture(paths.remove(0)));
+                }
+                if let [path] = paths.as_slice()
+                    && path.is_dir()
+                    && (path.join("instance.cfg").is_file()
+                        || path.join("mmc-pack.json").is_file()
+                        || path
+                            .file_name()
+                            .is_some_and(|s| s == "minecraft" || s == ".minecraft")
+                            && path
+                                .parent()
+                                .is_some_and(|p| p.join("instance.cfg").is_file()))
+                {
+                    return Ok(self.drop_transfer(paths.remove(0)));
+                }
                 if paths.len() == 1
                     && (self.page == Page::Packs
                         || paths[0].is_dir()
@@ -407,27 +527,54 @@ impl App {
                     let mut next = self.data.clone();
                     next.selected = Some(item.id.clone());
                     self.persist(next)?;
-                    self.go(Page::Details)
+                    self.go(Page::Details);
+                    return Ok(self.refresh_visuals());
                 }
             }
             Msg::Edit(change) => self.form.edit(change),
-            Msg::Submit => self.submit()?,
-            Msg::Rescan => self.rescan()?,
+            Msg::Submit => {
+                self.submit()?;
+                return Ok(self.refresh_visuals());
+            }
+            Msg::Rescan => {
+                self.rescan()?;
+                self.visuals.invalidate();
+                return Ok(self.refresh_visuals());
+            }
             Msg::Favorite => {
                 if let Some(mut item) = self.current().cloned() {
                     item.favorite = !item.favorite;
                     self.store_item(item)?;
                 }
             }
-            Msg::FilterFavorites => self.favorites = !self.favorites,
+            Msg::FilterFavorites => {
+                self.favorites = !self.favorites;
+                self.offset = 0;
+                return Ok(self.refresh_visuals());
+            }
             Msg::SwitchProfile(nick) => {
                 if self.data.profiles.contains(&nick) {
                     let mut next = self.data.clone();
                     next.nick = nick;
-                    self.persist(next)?
+                    self.persist(next)?;
+                    return Ok(self.refresh_visuals());
                 }
             }
-            Msg::Search(v) => self.query = v,
+            Msg::Search(v) => {
+                self.query = v;
+                self.offset = 0;
+                return Ok(self.refresh_visuals());
+            }
+            Msg::Find => {
+                if self.page != Page::Library {
+                    self.go(Page::Library);
+                }
+                return Ok(iced::widget::operation::focus("library-search"));
+            }
+            Msg::Resize(width) => self.width = width,
+            Msg::LibraryPage(start) => {
+                self.offset = start;
+            }
             Msg::Layout(v) => {
                 let mut next = self.data.clone();
                 next.compact = v;

@@ -1,7 +1,12 @@
 //! Native pack review. Only Apply and the explicit export dialog may publish files.
+mod files;
 mod view;
 use crate::{App, Msg, Page};
-use iced::{Task, futures::channel::mpsc};
+use files::Filter;
+use iced::{
+    Task,
+    futures::channel::{mpsc, oneshot},
+};
 use lolymc_core::packs::distinct_name;
 use lolymc_runtime::{
     Result as RuntimeResult, external,
@@ -17,6 +22,9 @@ pub struct State {
     name: String,
     choice: Inclusion,
     offset: usize,
+    filter: Filter,
+    query: String,
+    expanded: Option<usize>,
     busy: bool,
     sequence: u64,
     message: String,
@@ -46,6 +54,11 @@ pub enum Action {
     Author(usize),
     FilePage(usize),
     ChangeName(String),
+    Query(String),
+    Filter(Filter),
+    ClearSearch,
+    Missing,
+    Expand(usize),
     Checklist,
     Apply,
     Export,
@@ -53,7 +66,7 @@ pub enum Action {
     Settings(bool),
     Offset(usize),
     Reset,
-    Done(Result<Outcome, String>),
+    Done(u64, Result<Outcome, String>),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -156,15 +169,22 @@ impl App {
         self.installer.preview = None;
         self.installer.transfer.clear();
         self.logs.clear();
+        let sequence = self.packs.sequence;
         let (tx, rx) = mpsc::unbounded();
+        let (finish, outcome) = oneshot::channel();
         std::thread::spawn(move || {
             let result = work(&cancel, &mut |event| {
                 let _ = tx.unbounded_send(Msg::Progress(event));
             })
             .map_err(|e| e.to_string());
-            let _ = tx.unbounded_send(Msg::Packs(Action::Done(result)));
+            let _ = finish.send(result);
         });
-        Task::run(rx, std::convert::identity)
+        Task::run(rx, std::convert::identity).chain(Task::perform(outcome, move |result| {
+            Msg::Packs(Action::Done(
+                sequence,
+                result.unwrap_or_else(|_| Err("Проверка модпака прервана.".into())),
+            ))
+        }))
     }
 
     pub fn drop_pack(&mut self, path: PathBuf) -> Task<Msg> {
@@ -207,6 +227,15 @@ impl App {
         if !self.packs.busy {
             return;
         }
+        // A cancelled read must not replace the previous review, even if its
+        // reply was already queued. Published imports and exports remain valid.
+        let result = if self.job.as_ref().is_some_and(|job| job.check().is_err())
+            && matches!(result, Ok(Outcome::Preview(_) | Outcome::Selected(..)))
+        {
+            Err("operation cancelled".into())
+        } else {
+            result
+        };
         self.packs.busy = false;
         self.job = None;
         self.progress = None;
@@ -275,8 +304,10 @@ impl App {
         if self.store.is_none() || self.demo {
             return Task::none();
         }
-        if let Action::Done(result) = action {
-            self.end_pack_job(result);
+        if let Action::Done(sequence, result) = action {
+            if sequence == self.packs.sequence {
+                self.end_pack_job(result);
+            }
             return Task::none();
         }
         if self.page != Page::Packs || self.job.is_some() || self.packs.busy {
@@ -363,6 +394,27 @@ impl App {
                 {
                     self.storage_error = error.to_string();
                 }
+            }
+            Action::Query(query) => {
+                self.packs.query = query;
+                self.packs.offset = 0;
+            }
+            Action::Filter(filter) => {
+                self.packs.filter = filter;
+                self.packs.offset = 0;
+            }
+            Action::Missing => {
+                self.packs.query.clear();
+                self.packs.filter = Filter::Missing;
+                self.packs.offset = 0;
+            }
+            Action::ClearSearch => {
+                self.packs.query.clear();
+                self.packs.filter = Filter::All;
+                self.packs.offset = 0;
+            }
+            Action::Expand(index) => {
+                self.packs.expanded = (self.packs.expanded != Some(index)).then_some(index);
             }
             Action::ChangeName(name) => self.packs.name = name,
             Action::Checklist => {

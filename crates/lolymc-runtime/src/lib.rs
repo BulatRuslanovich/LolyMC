@@ -70,3 +70,4 @@ pub mod worlds;
 pub mod external;
 pub mod modrinth;
 pub mod transfer;
+pub mod relocate;

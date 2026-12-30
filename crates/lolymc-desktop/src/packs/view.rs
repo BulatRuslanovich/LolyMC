@@ -1,4 +1,7 @@
-use super::{Action, Picker, Review};
+use super::{
+    Action, Picker, Review,
+    files::{Files, Filter, Row, unverified},
+};
 use crate::{
     App, Msg,
     installer::size,
@@ -6,9 +9,11 @@ use crate::{
 };
 use iced::{
     Alignment, Element, Fill, border, color,
-    widget::{Column, checkbox, column, container, progress_bar, row, space, text, text_input},
+    widget::{
+        Column, checkbox, column, container, pick_list, progress_bar, row, space, text, text_input,
+    },
 };
-use lolymc_core::packs::{Source, legacy};
+use lolymc_core::packs::{Format, Source, legacy};
 use lolymc_runtime::packs::{Export, Plan};
 
 const PAGE: usize = 16;
@@ -63,13 +68,14 @@ impl App {
             Some(Review::Import(plan)) => self.import_view(col, plan),
             Some(Review::Export(plan)) => self.export_view(col, plan),
             None => {
-                col=col.push(bold("Добавить сборку",20))
+                col=col.push(row![bold("Добавить сборку",20),space::horizontal(),action("Из PolyMC или Prism",Msg::StartTransfer(false),false)].align_y(Alignment::Center))
                     .push(note("Перетащите .mrpack, ZIP CurseForge или папку с manifest.json. LolyMC проверит содержимое до установки."))
                     .push(row![
                         control("Открыть файл",Action::Browse(Picker::File),true),
                         control("Выбрать папку",Action::Browse(Picker::Folder),false)
                     ].spacing(10))
-                    .push(note("Для локального импорта CurseForge ключ не нужен. Откройте страницу автора и выберите файлы по номерам из manifest.json."))
+                    .push(bold("CurseForge   ·   локальный импорт", 18))
+                    .push(note("Поиск и автоматическая загрузка из CurseForge недоступны. Ключ не нужен. Откройте пакет и выберите файлы со страниц авторов."))
                     .push(note("Чтобы продолжить прерванный импорт, откройте тот же пакет и укажите папку с ранее выбранными файлами."));
                 if let Some(entry) = self.current() {
                     col=col.push(space::vertical().height(8))
@@ -95,12 +101,10 @@ impl App {
             .as_ref()
             .map(|r| format!("   ·   {r}"))
             .unwrap_or_default();
-        let missing = plan.files().filter(|f| f.missing()).count();
-        let online = plan
-            .files()
-            .filter(|f| f.selected && f.download.is_some())
-            .count();
-        let prefix = if plan.files().any(|f| f.selected && f.size.is_none()) {
+        let files = Files::new(plan, &self.packs);
+        let missing = files.missing;
+        let online = files.online;
+        let prefix = if files.unknown_size {
             "Не менее"
         } else {
             "Размер файлов"
@@ -109,11 +113,17 @@ impl App {
             .push(text(plan.source().display().to_string()).size(14).color(MUTED))
             .push(text_input("Название новой сборки",&self.packs.name)
                 .on_input(|s|Msg::Packs(Action::ChangeName(s))).padding(11))
-            .push(text(format!("{prefix}   {}   ·   из сети или кэша   {online}   ·   нужно выбрать   {missing}",size(plan.bytes()))))
+            .push(text(format!("{prefix}   {}   ·   выбрано с диска   {}   ·   из сети или кэша   {online}   ·   осталось выбрать   {missing}",size(plan.bytes()), files.local)))
             .push(text(format!("Новая папка в {}",std::path::Path::new(&self.data.root).join("instances").display())).size(14).color(MUTED))
             .push(text("Код модов и скриптов может выполняться при запуске игры. Используйте пакеты из надёжных источников.").size(14).color(color!(0xffce98)));
         for msg in &doc.notes {
             col = col.push(note(msg));
+        }
+        if files.unverified > 0 {
+            col = col.push(text(format!(
+                "Без хеша в manifest.json — {}. Сверьте номера проекта и файла на CurseForge. Вычисленный SHA-256 позволит обнаружить последующие изменения.",
+                files.unverified
+            )).size(14).color(color!(0xffce98)));
         }
         let mut buttons = row![].spacing(10);
         if !legacy(&doc.game) {
@@ -122,27 +132,71 @@ impl App {
                     control("Найти в папке", Action::Browse(Picker::Files), false),
                     control("Сохранить список", Action::Checklist, false),
                 ].spacing(10))
-                .push(note("Поиск сверяет имена и контрольные суммы. Сохранённый список позволяет восстановить выбор файлов в этой папке при повторном импорте."));
+                .push(note("Поиск сверяет имена и контрольные суммы. Если хеша в пакете нет, сначала выберите файл вручную. Сохранённый список позволит восстановить выбор в этой папке."));
             }
             if missing == 0 {
                 buttons = buttons.push(control("Создать сборку", Action::Apply, true));
-            } else if let Some(i) = plan.files().position(|f| f.missing())
-                && i / PAGE != self.packs.offset / PAGE
-            {
-                buttons = buttons.push(control(
-                    "К недостающим файлам",
-                    Action::Offset(i / PAGE * PAGE),
-                    true,
-                ));
+            } else if self.packs.filter != Filter::Missing || !self.packs.query.is_empty() {
+                buttons = buttons.push(control("Показать недостающие", Action::Missing, true));
             }
         }
         col = col.push(buttons.push(control("Закрыть", Action::Reset, false)));
-        let total = plan.files().len() + plan.overrides().len();
-        let start = self.packs.offset;
-        if total > 0 {
-            col = col.push(pages(start, total));
+        if plan.files().len() + plan.overrides().len() == 0 {
+            return col.into();
         }
-        for (i, file) in plan.files().enumerate().skip(start).take(PAGE) {
+        let mut filters = vec![Filter::All, Filter::Missing, Filter::Optional];
+        if doc.format == Format::CurseForge {
+            filters.push(Filter::Unverified);
+        }
+        col = col.push(
+            row![
+                text_input("Имя файла, путь или номер проекта", &self.packs.query)
+                    .on_input(|query| Msg::Packs(Action::Query(query)))
+                    .padding(10)
+                    .width(Fill),
+                pick_list(filters, Some(self.packs.filter), |f| Msg::Packs(
+                    Action::Filter(f)
+                ))
+                .padding(10)
+            ]
+            .spacing(10),
+        );
+        let total = files.rows.len();
+        if total == 0 {
+            let empty = if self.packs.filter == Filter::Missing && missing == 0 {
+                "Все необходимые файлы выбраны."
+            } else {
+                "Совпадений нет."
+            };
+            return col
+                .push(
+                    row![
+                        note(empty).width(Fill),
+                        control("Показать все", Action::ClearSearch, false)
+                    ]
+                    .align_y(Alignment::Center),
+                )
+                .into();
+        }
+        let start = files.start(self.packs.offset, PAGE);
+        col = col.push(pages(start, total));
+        for record in files.rows.into_iter().skip(start).take(PAGE) {
+            let i = match record {
+                Row::Override(target, bytes) => {
+                    col = col.push(
+                        row![
+                            note(target).width(Fill),
+                            text(format!("Из пакета   ·   {}", size(bytes))).size(14)
+                        ]
+                        .spacing(10),
+                    );
+                    continue;
+                }
+                Row::File(index) => index,
+            };
+            let Some(file) = plan.files().nth(i) else {
+                continue;
+            };
             let mut item = column![text(file.remote.label()).size(16)].spacing(8);
             let mode = if !file.selected {
                 "Не будет установлен".to_owned()
@@ -166,6 +220,47 @@ impl App {
                     })
                     .size(14),
             );
+            if let Source::CurseForge(cf) = &file.remote.source {
+                let expanded = self.packs.expanded == Some(i);
+                let label = if unverified(&file) {
+                    "Проверьте номер файла у автора"
+                } else if file.manual.is_some() {
+                    "Хеши совпадают с manifest.json"
+                } else {
+                    "В пакете указаны контрольные суммы"
+                };
+                let color = if unverified(&file) {
+                    color!(0xffce98)
+                } else {
+                    LILAC
+                };
+                let mut verification =
+                    row![text(label).size(14).color(color).width(Fill)].align_y(Alignment::Center);
+                if file.manual.is_some() || !unverified(&file) {
+                    verification = verification.push(control(
+                        if expanded {
+                            "Скрыть хеши"
+                        } else {
+                            "Показать хеши"
+                        },
+                        Action::Expand(i),
+                        expanded,
+                    ));
+                }
+                item = item.push(verification);
+                if expanded {
+                    for (name, value) in [
+                        ("SHA-1 из пакета", cf.sha1.as_deref()),
+                        ("MD5 из пакета", cf.md5.as_deref()),
+                        ("SHA-256 с диска", plan.manual_sha256(i)),
+                    ] {
+                        if let Some(hash) = value {
+                            item =
+                                item.push(text(format!("{name}   {hash}")).size(13).color(MUTED));
+                        }
+                    }
+                }
+            }
             let mut controls = row![].spacing(8).align_y(Alignment::Center);
             if file.remote.required {
                 controls = controls.push(note("Обязательный"));
@@ -183,7 +278,7 @@ impl App {
             if file.remote.project_page().is_some() {
                 controls = controls.push(control("У автора", Action::Author(i), false));
             }
-            if file.manual.is_none() && matches!(file.remote.source, Source::CurseForge(_)) {
+            if matches!(file.remote.source, Source::CurseForge(_)) {
                 controls = controls.push(control("К файлу", Action::FilePage(i), false));
             }
             controls = controls.push(control(
@@ -200,17 +295,6 @@ impl App {
                         border: border::rounded(12),
                         ..Default::default()
                     }),
-            );
-        }
-        let offset = start.saturating_sub(plan.files().len());
-        let count = (start + PAGE).saturating_sub(plan.files().len()).min(PAGE);
-        for (target, bytes) in plan.overrides().skip(offset).take(count) {
-            col = col.push(
-                row![
-                    note(target).width(Fill),
-                    text(format!("Из пакета   ·   {}", size(bytes))).size(14)
-                ]
-                .spacing(10),
             );
         }
         col.into()

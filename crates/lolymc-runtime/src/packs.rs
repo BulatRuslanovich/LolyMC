@@ -332,6 +332,12 @@ impl Plan {
                 }
             })
     }
+    /// Hash of the exact local bytes selected for this row. This is separate
+    /// from any provider checksums included in the original manifest.
+    pub fn manual_sha256(&self, index: usize) -> Option<&str> {
+        self.manual.get(&index).map(|local| local.checksum.hex())
+    }
+
     pub fn overrides(&self) -> impl ExactSizeIterator<Item = (&str, u64)> {
         self.overrides
             .iter()

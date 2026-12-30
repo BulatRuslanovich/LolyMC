@@ -1956,6 +1956,7 @@ dependencies = [
  "lolymc-core",
  "lolymc-runtime",
  "rfd",
+ "tiny-skia",
 ]
 
 [[package]]

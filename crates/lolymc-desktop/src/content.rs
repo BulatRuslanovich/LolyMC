@@ -127,6 +127,7 @@ pub enum Action {
     Offset(usize),
     Expand(String),
     Update(String),
+    FilePage(String),
 }
 
 fn button(label: &str, cmd: Action, active: bool) -> Element<'_, Msg> {
@@ -419,6 +420,18 @@ impl App {
                 self.content.expanded =
                     (self.content.expanded.as_ref() != Some(&path)).then_some(path)
             }
+            Action::FilePage(path) => {
+                if let Some(item) = self.content.inventory.files.iter().find(|i| i.path == path)
+                    && let Origin::CurseForge { project, file } = item.origin
+                    && project != 0
+                    && file != 0
+                    && let Err(error) = lolymc_runtime::external::open_url(&format!(
+                        "https://www.curseforge.com/projects/{project}/files/{file}"
+                    ))
+                {
+                    self.storage_error = error.to_string();
+                }
+            }
             Action::Update(path) => {
                 if let Some(item) = self.content.inventory.files.iter().find(|i| i.path == path)
                     && let Origin::Modrinth { project, .. } = &item.origin
@@ -658,6 +671,13 @@ impl App {
                         .color(MUTED),
                 );
                 let mut actions = row![].spacing(8);
+                if let Origin::CurseForge { .. } = item.origin {
+                    actions = actions.push(button(
+                        "Файл на CurseForge",
+                        Action::FilePage(path.clone()),
+                        false,
+                    ));
+                }
                 if !item.modified {
                     if let Origin::Modrinth { .. } = &item.origin {
                         actions =

@@ -8,7 +8,7 @@ use crate::{
 };
 use lolymc_core::{
     install::Checksum,
-    packs::{MAX_ENTRIES, validate_path},
+    packs::{MAX_ENTRIES, Source, validate_path},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -27,6 +27,22 @@ struct LocalFile {
     sha256: String,
 }
 
+/// Human-readable hints for a manual download. Never use these for matching
+/// or installing a file. Only data in the inspected manifest is authoritative.
+#[derive(Serialize)]
+struct Expected {
+    project: u64,
+    file: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sha1: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    md5: Option<String>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Checklist {
     schema: u32,
@@ -34,6 +50,8 @@ struct Checklist {
     minecraft: String,
     sha256: String,
     remaining: Vec<String>,
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    curseforge: Vec<Expected>,
     optional: Vec<usize>,
     approved: BTreeMap<usize, LocalFile>,
 }
@@ -55,12 +73,23 @@ impl Plan {
             minecraft: self.description.game.clone(),
             sha256: self.checksum.hex().into(),
             remaining: vec![],
+            curseforge: vec![],
             optional: vec![],
             approved: BTreeMap::new(),
         };
         for (i, file) in self.files().enumerate().filter(|(_, file)| file.selected) {
             if waiting.contains(&i) {
                 doc.remaining.push(file.remote.label());
+                if let Source::CurseForge(cf) = &file.remote.source {
+                    doc.curseforge.push(Expected {
+                        project: cf.project,
+                        file: cf.file,
+                        name: cf.name.clone(),
+                        size: cf.size,
+                        sha1: cf.sha1.clone(),
+                        md5: cf.md5.clone(),
+                    });
+                }
             }
             if !file.remote.required {
                 doc.optional.push(i);
