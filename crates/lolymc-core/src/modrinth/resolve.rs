@@ -134,6 +134,8 @@ pub struct Resolver<'a> {
     conflicts: Vec<Dependency>,
     notes: BTreeSet<String>,
     pending: Option<Dependency>,
+    replay: BTreeMap<String, Selection>,
+    revisions: usize,
 }
 
 impl<'a> Resolver<'a> {
@@ -157,6 +159,8 @@ impl<'a> Resolver<'a> {
             conflicts: vec![],
             notes: BTreeSet::new(),
             pending: None,
+            replay: BTreeMap::new(),
+            revisions: 0,
         };
         for file in &inventory.files {
             let path = file.path.strip_suffix(".disabled").unwrap_or(&file.path);
@@ -194,7 +198,7 @@ impl<'a> Resolver<'a> {
         Ok(this)
     }
 
-    fn add(&mut self, mut file: Selection) -> Result<()> {
+    fn add(&mut self, file: Selection) -> Result<()> {
         if self.plan.files.len() >= MAX_PROJECTS
             || self.plan.bytes() + file.artifact.size > MAX_TOTAL
         {
@@ -233,7 +237,7 @@ impl<'a> Resolver<'a> {
                 "Имя занято файлом {path}. Проверьте его в списке файлов."
             ));
         }
-        for dep in std::mem::take(&mut file.dependencies) {
+        for dep in file.dependencies.iter().cloned() {
             if dep.project_id.as_deref().is_some_and(|id| !valid_id(id))
                 || dep.version_id.as_deref().is_some_and(|id| !valid_id(id))
             {
@@ -257,15 +261,42 @@ impl<'a> Resolver<'a> {
         Ok(())
     }
 
-    /// Drive the pure resolver with one answer at a time. Resolving a cycle
-    /// terminates because a project can be selected only once.
+    fn accept(&mut self, dep: &Dependency, file: Selection) -> Result<()> {
+        // An answer to a project lookup is a candidate, not an exact requirement.
+        if self.satisfied(&file.project, dep.version_id.as_deref())? {
+            return Ok(());
+        }
+        if !self.plan.files.iter().any(|f| f.project == file.project) {
+            return self.add(file);
+        }
+
+        // A later branch pinned a different version of an automatic candidate.
+        // Revisit reachable edges only. The discarded version may have introduced
+        // downloads, removals, optional notes and incompatibilities of its own.
+        if self.revisions >= MAX_PROJECTS {
+            return Err("Не удалось согласовать версии зависимостей.".into());
+        }
+        self.revisions += 1;
+        let mut selected = std::mem::take(&mut self.plan.files).into_iter();
+        let root = selected.next().ok_or("Не выбран основной файл.")?;
+        self.replay = selected.map(|f| (f.project.clone(), f)).collect();
+        self.replay.insert(file.project.clone(), file);
+        self.plan.replacements.clear();
+        self.reused.clear();
+        self.pins.clear();
+        self.queue.clear();
+        self.conflicts.clear();
+        self.notes.clear();
+        self.add(root)
+    }
+
+    /// Drive the pure resolver with one answer at a time. Each pass visits a
+    /// project once. Bound revisions separately in case of oscillating pins.
     pub fn advance(&mut self, answer: Option<Selection>) -> Result<Resolution> {
         match (self.pending.take(), answer) {
             (None, None) => {}
             (Some(dep), Some(file)) if dep.matches(&file.project, &file.version) => {
-                if !self.satisfied(&file.project, Some(&file.version))? {
-                    self.add(file)?;
-                }
+                self.accept(&dep, file)?;
             }
             _ => return Err("Ответ каталога не совпал с запрошенной зависимостью.".into()),
         }
@@ -273,6 +304,16 @@ impl<'a> Resolver<'a> {
             if let Some(project) = &dep.project_id
                 && self.satisfied(project, dep.version_id.as_deref())?
             {
+                continue;
+            }
+            if let Some(project) = &dep.project_id
+                && self
+                    .replay
+                    .get(project)
+                    .is_some_and(|f| dep.matches(project, &f.version))
+                && let Some(file) = self.replay.remove(project)
+            {
+                self.accept(&dep, file)?;
                 continue;
             }
             let request = match (&dep.version_id, &dep.project_id) {
@@ -318,6 +359,9 @@ impl<'a> Resolver<'a> {
         }
         if let Some(selected) = self.plan.files.iter().find(|f| f.project == project) {
             if version.is_some_and(|v| v != selected.version) {
+                if self.plan.files[0].project != project {
+                    return Ok(false);
+                }
                 return Err(format!("Требуются разные версии проекта {project}."));
             }
             return Ok(true);

@@ -21,24 +21,35 @@ pub(super) struct FileInfo {
     pub sha256: String,
     pub origin: Origin,
     pub version: Option<String>,
-}
-
-impl From<&Item> for FileInfo {
-    fn from(item: &Item) -> Self {
-        Self {
-            size: item.size,
-            sha256: item.sha256.clone(),
-            origin: if item.modified {
-                Origin::Local
-            } else {
-                item.origin.clone()
-            },
-            version: item.metadata.version.clone(),
-        }
-    }
+    /// Moving or restoring hand-edited bytes must not mark them as trusted.
+    /// Keep the provider's original hash/version separate from the backup.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<Record>,
 }
 
 impl FileInfo {
+    pub(super) fn capture(item: &Item, state: &Registry) -> Self {
+        Self {
+            size: item.size,
+            sha256: item.sha256.clone(),
+            origin: item.origin.clone(),
+            version: item.metadata.version.clone(),
+            baseline: state
+                .files
+                .get(&item.path)
+                .filter(|r| r.sha256 != item.sha256)
+                .cloned(),
+        }
+    }
+
+    fn record(&self) -> Record {
+        self.baseline.clone().unwrap_or_else(|| Record {
+            sha256: self.sha256.clone(),
+            origin: self.origin.clone(),
+            version: self.version.clone(),
+        })
+    }
+
     pub(super) fn verify(&self, path: &Path, cancel: &Cancel) -> Result<()> {
         if !matches_file(
             path,
@@ -57,6 +68,9 @@ pub(super) struct Delta {
     id: String,
     pub old: BTreeMap<String, FileInfo>,
     pub new: BTreeMap<String, FileInfo>,
+    /// New name -> original name for version changes, toggles and reverse undo.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub renames: BTreeMap<String, String>,
 }
 
 impl Default for Delta {
@@ -65,6 +79,7 @@ impl Default for Delta {
             id: new_id(),
             old: BTreeMap::new(),
             new: BTreeMap::new(),
+            renames: BTreeMap::new(),
         }
     }
 }
@@ -81,6 +96,22 @@ impl Delta {
             if Kind::parse(path).is_none()
                 || !Checksum::Sha256(info.sha256.clone()).valid()
                 || info.size > MAX_FILE
+                || info.baseline.as_ref().is_some_and(|r| {
+                    r.origin != info.origin
+                        || r.sha256 == info.sha256
+                        || !Checksum::Sha256(r.sha256.clone()).valid()
+                })
+            {
+                return Err(INVALID.into());
+            }
+        }
+        let mut originals = BTreeSet::new();
+        for (new, old) in &self.renames {
+            if !self.old.contains_key(old)
+                || !self.new.contains_key(new)
+                || self.old.contains_key(new)
+                || self.new.contains_key(old)
+                || !originals.insert(old)
             {
                 return Err(INVALID.into());
             }
@@ -181,9 +212,18 @@ pub fn recover_locked(dir: &Path) -> Result<()> {
                     delta.old[path].verify(&target, &cancel)?;
                     continue;
                 }
-                info.verify(&target, &cancel)?;
-                parent(&pending)?;
-                rename_new(&target, &pending)?;
+                // An interrupted install can also be followed by the user
+                // moving a conflicting file aside. There is then no new file
+                // to roll back, but any original must still be restored below.
+                if target.try_exists()? {
+                    info.verify(&target, &cancel).map_err(|why| {
+                        format!(
+                            "Откат остановлен. Сохраните изменённый файл {path} вне сборки и повторите проверку. {why}"
+                        )
+                    })?;
+                    parent(&pending)?;
+                    rename_new(&target, &pending)?;
+                }
             }
         }
         for (path, info) in &delta.old {
@@ -191,6 +231,11 @@ pub fn recover_locked(dir: &Path) -> Result<()> {
             let target = local_path(dir, path)?;
             if backup.try_exists()? {
                 info.verify(&backup, &cancel)?;
+                if target.try_exists()? {
+                    return Err(format!(
+                        "Невозможно восстановить {path}. Переместите существующий файл вне сборки и повторите проверку."
+                    ).into());
+                }
                 parent(&target)?;
                 rename_new(&backup, &target)?;
             } else {
@@ -265,14 +310,7 @@ pub(super) fn commit(
         for (path, info) in &delta.new {
             let source = sources.get(path).ok_or(INVALID)?;
             stage(source, &delta.pending(dir, path)?, info, cancel)?;
-            next.files.insert(
-                path.clone(),
-                Record {
-                    sha256: info.sha256.clone(),
-                    origin: info.origin.clone(),
-                    version: info.version.clone(),
-                },
-            );
+            next.files.insert(path.clone(), info.record());
         }
         next.undo = Some(delta.clone());
         cancel.check()?;
@@ -311,4 +349,119 @@ pub(super) fn commit(
         previous.remove_stash(dir)
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::write_record;
+
+    const ENABLED: &str = "mods/example.jar";
+    const DISABLED: &str = "mods/example.jar.disabled";
+
+    fn setup(root: &Path) -> (Entry, PathBuf, Plan) {
+        let entry = Entry::new("one".into(), "Example".into(), "1.21.1".into());
+        write_record(root, &entry).unwrap();
+        let dir = instance_dir(root, &entry).unwrap();
+        fs::create_dir(dir.join("mods")).unwrap();
+        fs::write(dir.join(ENABLED), b"original").unwrap();
+        let plan = prepare(
+            root,
+            &entry,
+            Operation::Toggle(ENABLED.into()),
+            &Cancel::default(),
+        )
+        .unwrap();
+        (entry, dir, plan)
+    }
+
+    fn interrupt_after_renames(dir: &Path, plan: &Plan) {
+        let delta = &plan.changes;
+        let backup = delta.backup(dir, ENABLED).unwrap();
+        let pending = delta.pending(dir, DISABLED).unwrap();
+        parent(&backup).unwrap();
+        stage(
+            &plan.sources[DISABLED],
+            &pending,
+            &delta.new[DISABLED],
+            &Cancel::default(),
+        )
+        .unwrap();
+        write_doc(dir, JOURNAL, delta).unwrap();
+        rename_new(&dir.join(ENABLED), &backup).unwrap();
+        rename_new(&pending, &dir.join(DISABLED)).unwrap();
+    }
+
+    #[test]
+    fn scan_rolls_back_an_interrupted_toggle_and_tolerates_repeated_recovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (entry, dir, plan) = setup(root);
+        interrupt_after_renames(&dir, &plan);
+        let inventory = scan(root, &entry, &Cancel::default()).unwrap();
+        assert_eq!(inventory.files[0].path, ENABLED);
+        assert!(!inventory.can_undo);
+        assert_eq!(fs::read(dir.join(ENABLED)).unwrap(), b"original");
+        assert!(!dir.join(DISABLED).exists());
+        assert!(!dir.join(JOURNAL).exists());
+        recover_locked(&dir).unwrap();
+        assert_eq!(fs::read(dir.join(ENABLED)).unwrap(), b"original");
+    }
+
+    #[test]
+    fn recovery_keeps_hand_edits_and_resumes_after_the_conflict_is_moved_aside() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (_, dir, plan) = setup(root);
+        interrupt_after_renames(&dir, &plan);
+        fs::write(dir.join(DISABLED), b"user edit").unwrap();
+        assert!(recover_locked(&dir).is_err());
+        assert!(dir.join(JOURNAL).exists());
+        assert_eq!(fs::read(dir.join(DISABLED)).unwrap(), b"user edit");
+        let backup = plan.changes.backup(&dir, ENABLED).unwrap();
+        assert_eq!(fs::read(backup).unwrap(), b"original");
+        fs::rename(dir.join(DISABLED), root.join("saved.jar")).unwrap();
+        recover_locked(&dir).unwrap();
+        assert_eq!(fs::read(root.join("saved.jar")).unwrap(), b"user edit");
+        assert_eq!(fs::read(dir.join(ENABLED)).unwrap(), b"original");
+        assert!(!dir.join(JOURNAL).exists());
+    }
+
+    #[test]
+    fn interrupted_recovery_never_overwrites_a_recreated_original() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (_, dir, plan) = setup(root);
+        interrupt_after_renames(&dir, &plan);
+        fs::write(dir.join(ENABLED), b"recreated").unwrap();
+        let issue = recover_locked(&dir).unwrap_err().to_string();
+        assert!(issue.contains(ENABLED));
+        assert_eq!(fs::read(dir.join(ENABLED)).unwrap(), b"recreated");
+        assert!(dir.join(JOURNAL).exists());
+        fs::rename(dir.join(ENABLED), root.join("saved.jar")).unwrap();
+        recover_locked(&dir).unwrap();
+        assert_eq!(fs::read(root.join("saved.jar")).unwrap(), b"recreated");
+        assert_eq!(fs::read(dir.join(ENABLED)).unwrap(), b"original");
+        assert!(!dir.join(DISABLED).exists());
+        assert!(!dir.join(JOURNAL).exists());
+    }
+
+    #[test]
+    fn leftover_journal_after_commit_preserves_the_new_file_and_undo() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let (entry, dir, plan) = setup(root);
+        let cancel = Cancel::default();
+        plan.apply(&cancel).unwrap();
+        write_doc(&dir, JOURNAL, &plan.changes).unwrap();
+        let inventory = scan(root, &entry, &cancel).unwrap();
+        assert_eq!(inventory.files[0].path, DISABLED);
+        assert!(inventory.can_undo);
+        assert!(!dir.join(JOURNAL).exists());
+        prepare(root, &entry, Operation::Undo, &cancel)
+            .unwrap()
+            .apply(&cancel)
+            .unwrap();
+        assert_eq!(fs::read(dir.join(ENABLED)).unwrap(), b"original");
+    }
 }

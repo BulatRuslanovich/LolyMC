@@ -66,6 +66,30 @@ impl App {
             .spacing(12)
             .align_y(Alignment::Center),
         );
+        if let Some(ready) = &state.ready {
+            let (_, entry) = ready.target();
+            let mut controls = row![].spacing(10);
+            if self.pending_modrinth_review() && self.job.is_none() {
+                controls = controls.push(control("Проверить изменения", Action::Resume, true));
+            }
+            controls = controls.push(control("Сбросить план", Action::Dismiss, false));
+            page = page.push(panel(
+                column![
+                    bold("Загрузка завершена", 18),
+                    text(format!(
+                        "Файлы для «{}» в кэше. Сборка не изменена.",
+                        entry.name
+                    )),
+                    note(if self.pending_modrinth_review() {
+                        "Примените или сбросьте этот план перед следующей загрузкой."
+                    } else {
+                        "Откройте Modrinth в исходной сборке или сбросьте план."
+                    }),
+                    controls
+                ]
+                .spacing(8),
+            ));
+        }
         if let Some((label, _)) = &state.busy {
             return page
                 .push(
@@ -82,7 +106,8 @@ impl App {
             page = page.push(text(&state.error).color(color!(0xffb388)));
         }
         if let Some(plan) = &state.plan {
-            page.push(review(plan, self.job.is_some())).into()
+            page.push(review(plan, self.job.is_some(), state.ready.is_some()))
+                .into()
         } else if let Some(details) = &state.details {
             page.push(state.project(details)).into()
         } else {
@@ -299,7 +324,7 @@ impl State {
     }
 }
 
-fn review(plan: &Plan, busy: bool) -> Element<'_, Msg> {
+fn review(plan: &Plan, busy: bool, pending: bool) -> Element<'_, Msg> {
     let mut page = column![
         bold("Файлы и обязательные зависимости", 21),
         text(format!(
@@ -317,7 +342,12 @@ fn review(plan: &Plan, busy: bool) -> Element<'_, Msg> {
         } else {
             "Обязательная зависимость"
         };
-        let change = if let Some(old) = plan.replacement(&file.project) {
+        let previous = plan.replacement(&file.project);
+        let destination = file
+            .kind
+            .path(&file.filename, previous.is_none_or(|old| old.enabled))
+            .unwrap_or_else(|_| file.filename.clone());
+        let change = if let Some(old) = previous {
             let disabled = if old.enabled {
                 ""
             } else {
@@ -345,7 +375,7 @@ fn review(plan: &Plan, busy: bool) -> Element<'_, Msg> {
                 ))
                 .size(14)
                 .color(LILAC),
-                note(&file.filename)
+                text(destination).size(14),
             ]
             .spacing(6),
         ));
@@ -356,7 +386,7 @@ fn review(plan: &Plan, busy: bool) -> Element<'_, Msg> {
     let mut controls = row![control("К версиям", Action::Back, false)].spacing(12);
     if busy {
         controls = controls.push(action("Открыть активность", Msg::Go(Page::Activity), false));
-    } else {
+    } else if !pending {
         controls = controls.push(control("Скачать и проверить", Action::Download, true));
     }
     page.push(controls).into()

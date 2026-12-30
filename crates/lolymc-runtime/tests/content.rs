@@ -267,3 +267,105 @@ fn failed_batch_restores_original_and_keeps_external_files() {
     assert_eq!(fs::read(dir.join("mods/z.jar/user")).unwrap(), b"protected");
     assert!(!dir.join(".lolymc-content/journal.json").exists());
 }
+
+#[test]
+fn manual_edit_keeps_its_provenance_and_protection_across_toggle_remove_and_undo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let entry = make(root);
+    let cancel = Cancel::default();
+    let dir = instance_dir(root, &entry).unwrap();
+    let path = "mods/managed.jar";
+    let disabled = format!("{path}.disabled");
+    let origin = Origin::Modrinth {
+        project: "example".into(),
+        version: "original".into(),
+        url: "https://cdn.modrinth.com/data/example/versions/original/managed.jar".into(),
+    };
+    fs::create_dir_all(dir.join("mods")).unwrap();
+    fs::write(dir.join(path), jar("original")).unwrap();
+    content::record_import(&dir, [(path.to_owned(), origin.clone())].into(), &cancel).unwrap();
+    let scan = || content::scan(root, &entry, &cancel).unwrap();
+    let prepare = |op| content::prepare(root, &entry, op, &cancel);
+    let original = scan().files.remove(0);
+    assert!(!original.modified);
+    let edited = zip(&[("fabric.mod.json", br#"{"id":"edited","version":"2"}"#)]);
+    fs::write(dir.join(path), &edited).unwrap();
+
+    let preview = prepare(Operation::Toggle(path.into())).unwrap();
+    let old = preview.originals().next().unwrap();
+    let new = preview.additions().next().unwrap();
+    assert!(old.modified && new.modified);
+    assert_eq!(old.origin, origin);
+    assert_eq!(new.origin, old.origin);
+    assert_eq!(new.sha256, old.sha256);
+    assert_eq!(new.replaces.as_deref(), Some(path));
+    assert_eq!(new.path, disabled);
+    preview.apply(&cancel).unwrap();
+
+    let disabled_item = scan().files.remove(0);
+    assert!(disabled_item.modified && !disabled_item.enabled);
+    assert_eq!(disabled_item.origin, origin);
+    assert_eq!(disabled_item.metadata.version.as_deref(), Some("2"));
+    fs::write(root.join("other.jar"), jar("other")).unwrap();
+    let replace = || {
+        Operation::Add(vec![
+            Input::local(root.join("other.jar")).replacing(disabled.clone()),
+        ])
+    };
+    assert!(prepare(replace()).is_err());
+    let undo = prepare(Operation::Undo).unwrap();
+    assert_eq!(
+        undo.additions().next().unwrap().replaces.as_ref(),
+        Some(&disabled)
+    );
+    undo.apply(&cancel).unwrap();
+    assert!(scan().files[0].modified);
+    prepare(Operation::Undo).unwrap().apply(&cancel).unwrap();
+    assert_eq!(scan().files[0], disabled_item);
+    prepare(Operation::Remove(disabled.clone()))
+        .unwrap()
+        .apply(&cancel)
+        .unwrap();
+    let restore = prepare(Operation::Undo).unwrap();
+    assert!(restore.additions().next().unwrap().modified);
+    restore.apply(&cancel).unwrap();
+    assert_eq!(scan().files[0], disabled_item);
+    assert_eq!(fs::read(dir.join(&disabled)).unwrap(), edited);
+    assert!(prepare(replace()).is_err());
+    fs::write(dir.join(&disabled), jar("original")).unwrap();
+    let restored = scan().files.remove(0);
+    assert_eq!(restored.sha256, original.sha256);
+    assert!(!restored.modified);
+    assert_eq!(restored.origin, origin);
+}
+
+#[test]
+fn local_add_reserves_both_toggle_names_and_links_renamed_updates_to_the_original() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let entry = make(root);
+    let cancel = Cancel::default();
+    let dir = instance_dir(root, &entry).unwrap();
+    fs::create_dir_all(dir.join("mods")).unwrap();
+    let old = "mods/old.jar.disabled";
+    fs::write(dir.join(old), jar("old")).unwrap();
+    fs::write(root.join("Old.JAR"), jar("second")).unwrap();
+    fs::write(root.join("new.jar"), jar("new")).unwrap();
+    let prepare = |op| content::prepare(root, &entry, op, &cancel);
+    assert!(prepare(Operation::Add(vec![Input::local(root.join("Old.JAR"))])).is_err());
+    let plan = prepare(Operation::Add(vec![
+        Input::local(root.join("new.jar")).replacing(old.into()),
+    ]))
+    .unwrap();
+    let new = plan.additions().next().unwrap();
+    assert_eq!(new.path, "mods/new.jar.disabled");
+    assert_eq!(new.replaces.as_deref(), Some(old));
+    plan.apply(&cancel).unwrap();
+    let undo = prepare(Operation::Undo).unwrap();
+    let restored = undo.additions().next().unwrap();
+    assert_eq!(restored.path, old);
+    assert_eq!(restored.replaces, Some(new.path));
+    undo.apply(&cancel).unwrap();
+    assert_eq!(fs::read(dir.join(old)).unwrap(), jar("old"));
+}

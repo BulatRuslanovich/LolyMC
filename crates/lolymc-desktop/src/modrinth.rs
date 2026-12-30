@@ -47,6 +47,9 @@ pub struct State {
     error: String,
     request: u64,
     busy: Option<(&'static str, Cancel)>,
+    // Browsing another catalog can replace all metadata, never this transfer.
+    transfer: Option<u64>,
+    ready: Option<Arc<content::Plan>>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -66,6 +69,8 @@ impl Default for State {
             error: String::new(),
             request: 0,
             busy: None,
+            transfer: None,
+            ready: None,
         }
     }
 }
@@ -83,6 +88,8 @@ pub enum Action {
     More,
     Select(usize),
     Download,
+    Resume,
+    Dismiss,
     Cancel,
     Fetched(u64, Result<Box<Response>, String>),
     Cached(u64, Result<Arc<content::Plan>, String>),
@@ -96,6 +103,26 @@ pub enum Response {
 }
 
 impl State {
+    pub(super) fn invalidate_inventory(&mut self, root: &Path, entry: &Entry) {
+        if self
+            .ready
+            .as_ref()
+            .is_some_and(|p| p.target() == (root, entry))
+        {
+            self.ready = None;
+        }
+        if self
+            .instance
+            .as_ref()
+            .is_some_and(|instance| Path::new(&instance.root) == root && instance.entry == *entry)
+        {
+            self.reset();
+            self.replace = None;
+            self.plan = None;
+            self.details = None;
+        }
+    }
+
     fn reset(&mut self) {
         if let Some((_, cancel)) = self.busy.take() {
             cancel.request()
@@ -183,6 +210,8 @@ impl App {
                 instance,
                 kind,
                 request: self.modrinth.request,
+                transfer: self.modrinth.transfer.take(),
+                ready: self.modrinth.ready.take(),
                 ..State::default()
             };
         }
@@ -198,6 +227,28 @@ impl App {
         self.modrinth.details(project, Some(replace))
     }
 
+    pub fn pending_modrinth_review(&self) -> bool {
+        self.modrinth.ready.as_ref().is_some_and(|plan| {
+            self.current().is_some_and(|entry| {
+                let root = entry.settings(&self.data.defaults()).root;
+                plan.target() == (Path::new(&root), entry)
+            })
+        })
+    }
+
+    fn resume_modrinth_review(&mut self) {
+        if self.pending_modrinth_review() {
+            if !self.content.can_review() {
+                self.storage_error =
+                    "Завершите текущую проверку в разделе «Моды и ресурсы».".into();
+                return;
+            }
+            if let Some(plan) = self.modrinth.ready.take() {
+                self.review_download(plan);
+            }
+        }
+    }
+
     pub fn modrinth_action(&mut self, action: Action) -> Task<Msg> {
         if self.demo || self.store.is_none() {
             return Task::none();
@@ -207,25 +258,45 @@ impl App {
         // A transfer owns the global activity until its result arrives. Leaving
         // the page must never redirect files into the newly selected instance.
         if let Action::Cached(id, result) = action {
-            let current = same
-                && self.same_target()
-                && id == self.modrinth.request
-                && self.modrinth.plan.is_some();
-            let (preview, status) = match result {
-                Ok(plan) => (Some(plan), Ok(())),
-                Err(e) => (None, Err(e)),
+            if self.modrinth.transfer != Some(id) {
+                return Task::none();
+            }
+            self.modrinth.transfer = None;
+            let Some(cancel) = &self.job else {
+                return Task::none();
             };
+            let current = same && self.same_target() && id == self.modrinth.request;
+            let reviewing = self.page == Page::Activity
+                || (self.page == Page::Modrinth && self.modrinth.plan.is_some());
+            let result = if cancel.check().is_err() {
+                Err("operation cancelled".into())
+            } else {
+                result
+            };
+            let success = result.is_ok();
+            let status = result.map(|plan| {
+                self.modrinth.ready = Some(plan);
+                if current {
+                    self.modrinth.plan = None;
+                }
+            });
             self.finish_job(
                 status,
-                "Файлы Modrinth проверены и сохранены в кэше.",
+                "Файлы в кэше. Проверьте изменения в Modrinth перед установкой.",
                 "Не удалось подготовить файлы Modrinth",
             );
-            if current
-                && matches!(self.page, Page::Activity | Page::Modrinth)
-                && let Some(plan) = preview
-            {
-                self.modrinth.plan = None;
-                self.review_download(plan);
+            if current {
+                if !success {
+                    self.modrinth.error = self.status.clone();
+                } else if reviewing && self.content.can_review() {
+                    self.resume_modrinth_review();
+                }
+            }
+            return Task::none();
+        }
+        if matches!(action, Action::Resume) {
+            if matches!(self.page, Page::Modrinth | Page::Activity) && self.job.is_none() {
+                self.resume_modrinth_review();
             }
             return Task::none();
         }
@@ -242,7 +313,7 @@ impl App {
         if self.page != Page::Modrinth {
             return Task::none();
         }
-        if state.busy.is_some() && !matches!(action, Action::Cancel) {
+        if state.busy.is_some() && !matches!(action, Action::Cancel | Action::Dismiss) {
             return Task::none();
         }
         state.error.clear();
@@ -320,16 +391,19 @@ impl App {
                     },
                 );
             }
-            Action::Download if self.job.is_none() => {
+            Action::Dismiss => state.ready = None,
+            Action::Download if self.job.is_none() && state.ready.is_none() => {
                 let (Some(plan), Some(instance)) = (state.plan.clone(), state.instance.clone())
                 else {
                     return Task::none();
                 };
                 state.reset();
                 let id = state.request;
+                state.transfer = Some(id);
                 let limit = self.data.limit_kib;
                 let cancel = self.start_job(&instance.entry, "Проверяю кэш Modrinth…".into());
                 let (tx, rx) = mpsc::unbounded();
+                let (complete, result) = oneshot::channel();
                 std::thread::spawn(move || {
                     let result = modrinth::prepare(
                         Path::new(&instance.root),
@@ -343,12 +417,24 @@ impl App {
                     )
                     .map(Arc::new)
                     .map_err(|e| e.to_string());
-                    let _ = tx.unbounded_send(Msg::Modrinth(Action::Cached(id, result)));
+                    let _ = complete.send(result);
                 });
-                return Task::run(rx, std::convert::identity);
+                // Drain progress first. A disconnected worker must release the activity too.
+                return Task::run(rx, std::convert::identity).chain(Task::perform(
+                    result,
+                    move |r| {
+                        Msg::Modrinth(Action::Cached(
+                            id,
+                            r.unwrap_or_else(|_| Err("Загрузка прервана.".into())),
+                        ))
+                    },
+                ));
             }
             _ => {}
         }
         Task::none()
     }
 }
+
+#[cfg(test)]
+mod tests;

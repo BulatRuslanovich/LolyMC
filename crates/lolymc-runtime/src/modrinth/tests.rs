@@ -183,6 +183,19 @@ fn cached_install_pinned_upgrade_disable_and_offline_undo() {
     let preview = review(&next);
     assert_eq!(preview.removed().count(), 2);
     assert_eq!(preview.additions().count(), 2);
+    assert_eq!(
+        preview
+            .additions()
+            .map(|change| (change.path, change.replaces))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "mods/example-two.jar".into(),
+                Some("mods/example-one.jar".into())
+            ),
+            ("mods/helper-b.jar".into(), Some("mods/helper-a.jar".into())),
+        ]
+    );
     let stop = Cancel::default();
     stop.request();
     assert!(preview.apply(&stop).is_err());
@@ -367,14 +380,8 @@ fn offline_cache_yields_inputs_without_changing_the_instance() {
     assert!(cache(root, &plan, 0, &cancel, |_| {}).is_err());
 }
 
-/// Explicit, disposable network smoke test. Never loads or executes the JARs.
-#[test]
-#[ignore = "requires live Modrinth metadata and CDN"]
-fn live_sodium_extra_with_required_dependency() {
-    let root = tempfile::tempdir().unwrap();
-    let entry = fabric();
-    let cancel = Cancel::default();
-    let api = Catalog::new(Target::from_entry(&entry).unwrap(), cancel.clone()).unwrap();
+fn live_sodium_extra_plan(entry: &Entry, cancel: &Cancel) -> Plan {
+    let api = Catalog::new(Target::from_entry(entry).unwrap(), cancel.clone()).unwrap();
     let projects = api
         .search("Sodium Extra", Kind::Mod, Order::Relevance, 0)
         .unwrap();
@@ -388,6 +395,24 @@ fn live_sodium_extra_with_required_dependency() {
     for file in &plan.files {
         eprintln!("{} {} {}", file.title, file.version, file.filename);
     }
+    plan
+}
+
+/// Exercise the real metadata API without requesting any CDN files.
+#[test]
+#[ignore = "requires live Modrinth metadata"]
+fn live_sodium_extra_metadata() {
+    live_sodium_extra_plan(&fabric(), &Cancel::default());
+}
+
+/// Explicit, disposable network smoke test. Never loads or executes the JARs.
+#[test]
+#[ignore = "requires live Modrinth metadata and CDN"]
+fn live_sodium_extra_with_required_dependency() {
+    let root = tempfile::tempdir().unwrap();
+    let entry = fabric();
+    let cancel = Cancel::default();
+    let plan = live_sodium_extra_plan(&entry, &cancel);
     write_record(root.path(), &entry).unwrap();
     let preview = prepare(root.path(), &entry, &plan, 0, &cancel, |_| {}).unwrap();
     let before = content::scan(root.path(), &entry, &cancel).unwrap();
@@ -401,4 +426,32 @@ fn live_sodium_extra_with_required_dependency() {
             .iter()
             .all(|i| !i.modified && matches!(i.origin, Origin::Modrinth { .. }))
     );
+}
+
+#[test]
+#[ignore = "requires live Modrinth metadata"]
+fn live_resource_and_shader_metadata() {
+    let mut entry = fabric();
+    entry.loader = None;
+    let api = Catalog::new(Target::from_entry(&entry).unwrap(), Cancel::default()).unwrap();
+    for kind in [Kind::ResourcePack, Kind::ShaderPack] {
+        let projects = api.search("", kind, Order::Downloads, 0).unwrap();
+        assert!(!projects.hits.is_empty());
+        assert!(projects.hits.iter().all(|p| p.kind() == Ok(kind)));
+        let mut found = false;
+        for project in projects.hits.into_iter().take(3) {
+            let details = api.details(&project.id).unwrap();
+            if let Some(file) = details.choices.first() {
+                assert_eq!(file.kind, kind);
+                assert!(kind.accepts(&file.filename));
+                eprintln!("{kind} {} {}", project.id, file.version);
+                found = true;
+                break;
+            }
+        }
+        assert!(
+            found,
+            "no compatible file among the first three {kind} results"
+        );
+    }
 }

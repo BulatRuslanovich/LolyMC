@@ -267,3 +267,84 @@ fn dependency_updates_require_exact_pins_and_preserve_local_choices() {
     inv.files[0].origin = Origin::Local;
     assert!(Resolver::new(file("a", "v1", json!([])), None, &inv).is_err());
 }
+
+#[test]
+fn late_transitive_pin_replaces_only_a_candidate_and_prunes_its_entire_branch() {
+    let inventory = Inventory::default();
+    let root = file("root", "r", json!([req("helper"), req("addon")]));
+    let mut resolver = Resolver::new(root, None, &inventory).unwrap();
+    let ask = |step: Resolution| match step {
+        Resolution::Need(request) => request,
+        Resolution::Complete(_) => panic!("missing lookup"),
+    };
+    assert_eq!(
+        ask(resolver.advance(None).unwrap()),
+        Request::Project("helper".into())
+    );
+    let automatic = file(
+        "helper",
+        "latest",
+        json!([
+            {"dependency_type":"required","project_id":"orphan","version_id":"unused"},
+            {"dependency_type":"optional","project_id":"oldoptional"},
+            {"dependency_type":"incompatible","project_id":"root"}
+        ]),
+    );
+    assert_eq!(
+        ask(resolver.advance(Some(automatic)).unwrap()),
+        Request::Version("unused".into())
+    );
+    let orphan = file("orphan", "unused", json!([req("unreachable")]));
+    assert_eq!(
+        ask(resolver.advance(Some(orphan)).unwrap()),
+        Request::Project("addon".into())
+    );
+    let addon = file(
+        "addon",
+        "a",
+        json!([
+            {"dependency_type":"required","project_id":"helper","version_id":"pinned"}
+        ]),
+    );
+    assert_eq!(
+        ask(resolver.advance(Some(addon)).unwrap()),
+        Request::Version("pinned".into())
+    );
+    let pinned = file("helper", "pinned", json!([req("active")]));
+    assert_eq!(
+        ask(resolver.advance(Some(pinned)).unwrap()),
+        Request::Project("active".into())
+    );
+    let active = file("active", "v", json!([req("root")]));
+    let Resolution::Complete(plan) = resolver.advance(Some(active)).unwrap() else {
+        panic!()
+    };
+    assert!(plan.notes.is_empty());
+    assert_eq!(
+        plan.files
+            .iter()
+            .map(|f| f.version.as_str())
+            .collect::<Vec<_>>(),
+        ["r", "pinned", "a", "v"]
+    );
+}
+
+#[test]
+fn explicit_pins_still_conflict_after_an_automatic_choice() {
+    let inventory = Inventory::default();
+    let root = file("root", "r", json!([req("helper"), req("addon")]));
+    let mut resolver = Resolver::new(root, None, &inventory).unwrap();
+    resolver.advance(None).unwrap();
+    resolver
+        .advance(Some(file("helper", "latest", json!([]))))
+        .unwrap();
+    let addon = file(
+        "addon",
+        "a",
+        json!([
+            {"dependency_type":"required","project_id":"helper","version_id":"other"},
+            {"dependency_type":"required","project_id":"helper","version_id":"latest"}
+        ]),
+    );
+    assert!(resolver.advance(Some(addon)).is_err());
+}

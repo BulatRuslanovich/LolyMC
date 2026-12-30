@@ -8,7 +8,7 @@ use crate::{
 };
 use iced::{
     Element, Fill, Task, color,
-    widget::{column, container, row, space, text, text_input},
+    widget::{column, container, pick_list, row, space, text, text_input},
 };
 use lolymc_core::modrinth::Replacement;
 use lolymc_runtime::{
@@ -16,15 +16,54 @@ use lolymc_runtime::{
     launch::Cancel,
     storage::Entry,
 };
-use std::{collections::VecDeque, path::PathBuf, sync::Arc};
+use std::{collections::VecDeque, fmt, path::PathBuf, sync::Arc};
 
 const PER_PAGE: usize = 24;
 type Target = (PathBuf, Entry);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Scan,
+    Prepare,
+    Apply,
+}
+
+impl Phase {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Scan => "Проверяю установленные файлы…",
+            Self::Prepare => "Проверяю файлы и зависимости…",
+            Self::Apply => "Применяю изменения в сборке…",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Status {
+    #[default]
+    All,
+    Enabled,
+    Disabled,
+    Modified,
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::All => "Все файлы",
+            Self::Enabled => "Включённые",
+            Self::Disabled => "Отключённые",
+            Self::Modified => "Изменены вручную",
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     target: Option<Target>,
-    busy: Option<Cancel>,
+    busy: Option<(Phase, Cancel)>,
+    query: String,
+    status: Status,
     generation: u64,
     inventory: Inventory,
     review: Option<review::Review>,
@@ -33,6 +72,34 @@ pub struct State {
     offset: usize,
     expanded: Option<String>,
     message: String,
+}
+
+impl State {
+    fn matches(&self, item: &content::Item, query: &str) -> bool {
+        if self.filter.is_some_and(|k| k != item.kind) {
+            return false;
+        }
+        let visible = match self.status {
+            Status::All => true,
+            Status::Enabled => item.enabled,
+            Status::Disabled => !item.enabled,
+            Status::Modified => item.modified,
+        };
+        visible
+            && (query.is_empty()
+                || item.path.to_lowercase().contains(query)
+                || item.metadata.display_name.to_lowercase().contains(query)
+                || review::provider(&item.origin)
+                    .to_lowercase()
+                    .contains(query)
+                || item.metadata.mods.iter().any(|m| {
+                    m.id.to_lowercase().contains(query) || m.name.to_lowercase().contains(query)
+                }))
+    }
+
+    pub(super) fn can_review(&self) -> bool {
+        self.busy.is_none() && self.review.is_none() && self.ambiguous.is_none()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +123,7 @@ pub enum Action {
     Cancel,
     Filter(Option<Kind>),
     Search(String),
+    Status(Status),
     Offset(usize),
     Expand(String),
     Update(String),
@@ -73,6 +141,7 @@ impl App {
     }
     fn content_job(
         &mut self,
+        phase: Phase,
         work: impl FnOnce(Target, Cancel) -> lolymc_runtime::Result<Response> + Send + 'static,
     ) -> Task<Msg> {
         if self.content.busy.is_some() {
@@ -84,8 +153,17 @@ impl App {
         if self.content.target.as_ref() != Some(&target) {
             return Task::none();
         }
-        let cancel = Cancel::default();
-        self.content.busy = Some(cancel.clone());
+        let cancel = if phase == Phase::Apply {
+            if self.job.is_some() {
+                return Task::none();
+            }
+            let cancel = self.start_job(&target.1, phase.label().into());
+            self.go(Page::Content);
+            cancel
+        } else {
+            Cancel::default()
+        };
+        self.content.busy = Some((phase, cancel.clone()));
         self.content.message.clear();
         self.content.generation += 1;
         let generation = self.content.generation;
@@ -128,6 +206,10 @@ impl App {
     }
 
     pub fn open_content(&mut self) -> Task<Msg> {
+        if self.content.target == self.content_target() && !self.content.can_review() {
+            self.go(Page::Content);
+            return Task::none();
+        }
         if !self.enter_content() {
             return Task::none();
         }
@@ -159,18 +241,19 @@ impl App {
             if id != self.content.generation {
                 return Task::none();
             }
-            let Some(cancel) = self.content.busy.take() else {
+            let Some((phase, cancel)) = self.content.busy.take() else {
                 return Task::none();
             };
-            if self.content.target != self.content_target() {
-                return Task::none();
+            // Release global activity for the original instance, even after navigation.
+            // A cancellation arriving after the atomic commit cannot undo that commit.
+            if phase == Phase::Apply {
+                self.finish_job(
+                    result.as_ref().map(|_| ()).map_err(Clone::clone),
+                    "Изменения в сборке сохранены.",
+                    "Проверка изменений в сборке",
+                );
             }
-            if cancel.check().is_err()
-                && matches!(
-                    result,
-                    Ok(Response::Plan(_) | Response::Choose(..) | Response::Modpack(_))
-                )
-            {
+            if phase != Phase::Apply && cancel.check().is_err() {
                 self.content.message = "Операция отменена".into();
                 return Task::none();
             }
@@ -188,12 +271,18 @@ impl App {
                     self.content.expanded = None;
                     self.content.offset = 0;
                     if changed {
+                        if let Some((root, entry)) = &self.content.target {
+                            self.modrinth.invalidate_inventory(root, entry);
+                        }
                         self.content.message = "Изменения сохранены".into()
                     }
                 }
                 Ok(Response::Plan(plan)) => self.content.review = Some(review::Review::new(plan)),
                 Ok(Response::Choose(inputs, i)) => self.content.ambiguous = Some((inputs, i)),
-                Ok(Response::Modpack(path)) if self.page == Page::Content => {
+                Ok(Response::Modpack(path))
+                    if self.page == Page::Content
+                        && self.content.target == self.content_target() =>
+                {
                     return self.drop_pack(path);
                 }
                 Ok(Response::Modpack(_)) => {}
@@ -203,7 +292,7 @@ impl App {
         if self.page != Page::Content || self.content.target != self.content_target() {
             return Task::none();
         }
-        if let Some(cancel) = &self.content.busy {
+        if let Some((_, cancel)) = &self.content.busy {
             if matches!(cmd, Action::Cancel) {
                 cancel.request()
             }
@@ -213,7 +302,7 @@ impl App {
             Action::Scan | Action::Cancel => {
                 self.content.review = None;
                 self.content.ambiguous = None;
-                return self.content_job(|(root, entry), cancel| {
+                return self.content_job(Phase::Scan, |(root, entry), cancel| {
                     Ok(Response::Inventory(
                         content::scan(&root, &entry, &cancel)?,
                         false,
@@ -263,7 +352,7 @@ impl App {
             }
             Action::Prepare(mut op) => {
                 self.content.review = None;
-                return self.content_job(move |(root, entry), cancel| {
+                return self.content_job(Phase::Prepare, move |(root, entry), cancel| {
                     if let Operation::Add(inputs) = &mut op {
                         match content::classify(inputs, &cancel)? {
                             content::Selection::Modpack(path) => {
@@ -290,17 +379,18 @@ impl App {
                 }
             }
             Action::Confirm
-                if self
-                    .content
-                    .review
-                    .as_ref()
-                    .is_some_and(review::Review::confirmed) =>
+                if self.job.is_none()
+                    && self
+                        .content
+                        .review
+                        .as_ref()
+                        .is_some_and(review::Review::confirmed) =>
             {
                 let Some(review) = self.content.review.take() else {
                     return Task::none();
                 };
                 let plan = review.plan;
-                return self.content_job(move |(root, entry), cancel| {
+                return self.content_job(Phase::Apply, move |(root, entry), cancel| {
                     if plan.target() != (root.as_path(), &entry) {
                         return Err("Параметры сборки изменились".into());
                     }
@@ -316,8 +406,12 @@ impl App {
                 self.content.filter = kind;
                 self.content.offset = 0;
             }
+            Action::Status(status) => {
+                self.content.status = status;
+                self.content.offset = 0;
+            }
             Action::Search(query) => {
-                self.query = query;
+                self.content.query = query;
                 self.content.offset = 0;
             }
             Action::Offset(n) => self.content.offset = n,
@@ -352,16 +446,18 @@ impl App {
             text(&entry.name).size(17).color(LILAC)
         ]
         .spacing(13);
-        if state.busy.is_some() {
-            return col
-                .push(
-                    row![
-                        note("Проверка файлов…"),
-                        button("Отмена", Action::Cancel, false)
-                    ]
-                    .spacing(16),
-                )
-                .into();
+        if let Some((phase, cancel)) = &state.busy {
+            let busy: Element<'_, Msg> = if cancel.check().is_err() {
+                note("Отмена…").into()
+            } else {
+                let cancel: Element<'_, Msg> = if *phase == Phase::Apply {
+                    action("Отмена", Msg::Cancel, false).into()
+                } else {
+                    button("Отмена", Action::Cancel, false)
+                };
+                row![note(phase.label()), cancel].spacing(16).into()
+            };
+            return col.push(busy).into();
         }
         if !state.message.is_empty() {
             col = col.push(text(&state.message).color(LILAC))
@@ -386,7 +482,7 @@ impl App {
                 .into();
         }
         if let Some(review) = &state.review {
-            return col.push(review.view()).into();
+            return col.push(review.view(self.job.is_some())).into();
         }
         let mut controls = row![
             button("Добавить файлы", Action::Browse(None), true),
@@ -410,27 +506,34 @@ impl App {
             ))
         }
         col = col.push(kinds).push(
-            text_input("Название, ID или имя файла", &self.query)
-                .on_input(|s| Msg::Content(Action::Search(s)))
-                .padding(11),
+            row![
+                text_input("Название, ID, источник или имя файла", &state.query)
+                    .on_input(|s| Msg::Content(Action::Search(s)))
+                    .padding(11)
+                    .width(Fill),
+                pick_list(
+                    [
+                        Status::All,
+                        Status::Enabled,
+                        Status::Disabled,
+                        Status::Modified
+                    ],
+                    Some(state.status),
+                    |s| Msg::Content(Action::Status(s))
+                )
+                .padding(11)
+            ]
+            .spacing(10),
         );
         for warning in &state.inventory.warnings {
             col = col.push(note(warning))
         }
-        let query = self.query.trim().to_lowercase();
+        let query = state.query.trim().to_lowercase();
         let files = state
             .inventory
             .files
             .iter()
-            .filter(|item| {
-                state.filter.is_none_or(|k| k == item.kind)
-                    && (query.is_empty()
-                        || item.path.to_lowercase().contains(&query)
-                        || item.metadata.display_name.to_lowercase().contains(&query)
-                        || item.metadata.mods.iter().any(|m| {
-                            m.id.contains(&query) || m.name.to_lowercase().contains(&query)
-                        }))
-            })
+            .filter(|item| state.matches(item, &query))
             .collect::<Vec<_>>();
         let count = files.len();
         if count == 0 {
@@ -442,7 +545,16 @@ impl App {
                 }))
                 .into();
         }
-        if count > PER_PAGE {
+        if count <= PER_PAGE {
+            col = col.push(
+                text(format!(
+                    "Показано {count} из {}",
+                    state.inventory.files.len()
+                ))
+                .size(14)
+                .color(MUTED),
+            );
+        } else {
             let mut pages = row![text(format!(
                 "{}–{} из {count}",
                 state.offset + 1,
@@ -500,6 +612,9 @@ impl App {
                 note(path)
             ]
             .spacing(9);
+            if !item.enabled {
+                card = card.push(text("Отключён").size(14).color(LILAC));
+            }
             let related = state.inventory.issues.iter().filter(|i| &i.path == path);
             for issue in related.take(if expanded { usize::MAX } else { 3 }) {
                 card = card.push(text(&issue.message).size(14).color(
@@ -511,7 +626,11 @@ impl App {
                 ))
             }
             if expanded {
-                card = card.push(text(review::provider(&item.origin)).size(14).color(LILAC));
+                let mut provider = review::provider(&item.origin);
+                if item.modified {
+                    provider = format!("Исходный файл   ·   {provider}");
+                }
+                card = card.push(text(provider).size(14).color(LILAC));
                 if let Some(description) = &info.description {
                     card = card.push(note(description))
                 }
@@ -566,3 +685,6 @@ impl App {
         col.into()
     }
 }
+
+#[cfg(test)]
+pub(super) mod tests;

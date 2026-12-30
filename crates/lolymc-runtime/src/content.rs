@@ -75,7 +75,7 @@ use std::{
     io::Read,
 };
 pub use transaction::recover_locked;
-use transaction::{Delta, Record, Registry};
+use transaction::{Delta, FileInfo, Record, Registry};
 
 const STATE: &str = ".lolymc-content/state.json";
 const MAX_DOC: u64 = 16 * 1024 * 1024;
@@ -367,12 +367,17 @@ impl Plan {
     pub fn additions(&self) -> impl ExactSizeIterator<Item = Change> + '_ {
         self.changes.new.iter().map(|(path, item)| Change {
             path: path.clone(),
-            replaces: self.changes.old.contains_key(path).then(|| path.clone()),
+            replaces: self
+                .changes
+                .renames
+                .get(path)
+                .cloned()
+                .or_else(|| self.changes.old.contains_key(path).then(|| path.clone())),
             size: item.size,
             sha256: item.sha256.clone(),
             origin: item.origin.clone(),
             version: item.version.clone(),
-            modified: false,
+            modified: item.baseline.is_some(),
         })
     }
 
@@ -437,7 +442,10 @@ pub(crate) fn prepare_checked(
                     }
                     if previous.kind != kind
                         || previous.modified
-                        || changes.old.insert(old.clone(), previous.into()).is_some()
+                        || changes
+                            .old
+                            .insert(old.clone(), FileInfo::capture(previous, &state))
+                            .is_some()
                     {
                         return Err(format!("Замена недоступна — {old}").into());
                     }
@@ -449,6 +457,11 @@ pub(crate) fn prepare_checked(
                         "{dest} уже существует. Выберите файл в списке и нажмите «Заменить»."
                     )
                     .into());
+                }
+                if let Some(old) = &input.replace
+                    && old != &dest
+                {
+                    changes.renames.insert(dest.clone(), old.clone());
                 }
                 let size = file_size(&input.path)?;
                 if input.origin != Origin::Local && input.checksum.is_none() {
@@ -472,18 +485,21 @@ pub(crate) fn prepare_checked(
                 }
                 changes.new.insert(
                     dest,
-                    transaction::FileInfo {
+                    FileInfo {
                         size,
                         sha256: hash,
                         origin: input.origin,
                         version: None,
+                        baseline: None,
                     },
                 );
             }
         }
         Operation::Toggle(ref path) | Operation::Remove(ref path) => {
             let item = lookup(path)?;
-            changes.old.insert(path.clone(), item.into());
+            changes
+                .old
+                .insert(path.clone(), FileInfo::capture(item, &state));
             if matches!(op, Operation::Toggle(_)) {
                 let (kind, name, enabled) = Kind::parse(path).ok_or("Недопустимое имя")?;
                 let dest = kind.path(name, !enabled)?;
@@ -491,7 +507,8 @@ pub(crate) fn prepare_checked(
                     return Err(format!("Файл {dest} уже существует").into());
                 }
                 sources.insert(dest.clone(), local_path(&dir, path)?.into());
-                changes.new.insert(dest, item.into());
+                changes.renames.insert(dest.clone(), path.clone());
+                changes.new.insert(dest, changes.old[path].clone());
             }
         }
         Operation::Undo => {
@@ -502,6 +519,11 @@ pub(crate) fn prepare_checked(
                 .ok_or("Откат недоступен. Проверьте изменения на диске.")?;
             changes.old = undo.new.clone();
             changes.new = undo.old.clone();
+            changes.renames = undo
+                .renames
+                .iter()
+                .map(|(new, old)| (old.clone(), new.clone()))
+                .collect();
             for (path, info) in &changes.new {
                 let saved = undo.backup(&dir, path)?;
                 info.verify(&saved, cancel)?;
@@ -510,10 +532,21 @@ pub(crate) fn prepare_checked(
         }
     }
     files.retain(|f| !changes.old.contains_key(&f.path));
-    let mut names: BTreeSet<_> = files.iter().map(|f| f.path.to_lowercase()).collect();
+    // Reserve both states when adding a file so the user can still toggle it.
+    // Undo must be able to restore pre-existing enabled/disabled pairs.
+    let key = |path: &str| {
+        if adding {
+            path.strip_suffix(".disabled")
+                .unwrap_or(path)
+                .to_lowercase()
+        } else {
+            path.to_lowercase()
+        }
+    };
+    let mut names: BTreeSet<_> = files.iter().map(|f| key(&f.path)).collect();
     for (path, info) in &mut changes.new {
         cancel.check()?;
-        if !names.insert(path.to_lowercase()) {
+        if !names.insert(key(path)) {
             return Err(format!("Повторяющееся имя — {path}").into());
         }
         let (kind, name, enabled) = Kind::parse(path).ok_or("Недопустимый путь")?;
@@ -539,7 +572,7 @@ pub(crate) fn prepare_checked(
             kind,
             enabled,
             origin: info.origin.clone(),
-            modified: false,
+            modified: info.baseline.is_some(),
             sha256: info.sha256.clone(),
             size: info.size,
             metadata,
