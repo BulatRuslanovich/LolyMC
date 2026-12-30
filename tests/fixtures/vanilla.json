@@ -1,0 +1,15 @@
+{
+  "id":"fixture",
+  "mainClass":"test.Main",
+  "javaVersion":{"majorVersion":17},
+  "downloads":{"client":{"sha1":"0000000000000000000000000000000000000000"}},
+  "assetIndex":{"id":"fixture"},
+  "arguments":{
+    "game":["--gameDir","${game_directory}",{"rules":[{"action":"allow","features":{"is_demo_user":true}}],"value":"--demo"}],
+    "jvm":["-cp","${classpath}",{"rules":[{"action":"allow","os":{"name":"windows","version":"^10\\."}}],"value":["-Dos.name=Windows 10","-Dos.version=10.0"]}]
+  },
+  "libraries":[
+    {"downloads":{"artifact":{"path":"common.jar"},"classifiers":{"linux-64":{"path":"linux.jar"}}},"natives":{"linux":"linux-${arch}"}},
+    {"rules":[{"action":"allow"},{"action":"disallow","os":{"name":"linux"}}],"downloads":{"artifact":{"path":"win.jar"}}}
+  ]
+}

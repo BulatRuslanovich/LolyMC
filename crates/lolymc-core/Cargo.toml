@@ -1,0 +1,9 @@
+[package]
+name = "lolymc-core"
+version = "0.0.1-dev"
+edition = "2024"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
