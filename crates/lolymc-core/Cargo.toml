@@ -4,6 +4,7 @@ version = "0.0.1-dev"
 edition = "2024"
 
 [dependencies]
+md-5 = "0.10"
 serde.workspace = true
 serde_json.workspace = true
 

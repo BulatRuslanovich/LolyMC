@@ -1,4 +1,4 @@
-use lolymc_core::{Entry, Index, assess, minecraft::Target};
+use lolymc_core::{Entry, Index, assess, launch::Settings, minecraft::Target};
 use lolymc_runtime::{Result, client, hash, read};
 use serde_json::{Value, json};
 use std::{fs, path::Path, thread};
@@ -19,7 +19,25 @@ fn inspect(e: &Entry, c: Option<&reqwest::blocking::Client>, dir: &Path) -> Resu
     if assessment.reason.is_none() {
         for (os, target) in [("windows", Target::WindowsX64), ("linux", Target::LinuxX64)] {
             result[os] = match target.preview(&doc) {
-                Ok(p) => json!({"classpath":p.classpath.len(),"extract":p.extract.len()}),
+                Ok(p) => {
+                    let root = if target == Target::WindowsX64 {
+                        "C:/LolyMC"
+                    } else {
+                        "/opt/lolymc"
+                    };
+                    let settings = Settings {
+                        root,
+                        java: "java",
+                        name: "LolyTest",
+                        natives: &format!("{root}/natives"),
+                    };
+                    match target.launch_plan(&doc, settings) {
+                        Ok(plan) => {
+                            json!({"classpath":p.classpath.len(),"extract":p.extract.len(),"arguments":plan.jvm.len()+plan.game.len()})
+                        }
+                        Err(reason) => json!({"error":reason}),
+                    }
+                }
                 Err(reason) => json!({"error":reason}),
             };
         }

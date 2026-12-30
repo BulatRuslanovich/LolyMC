@@ -53,3 +53,4 @@ pub fn read(
     fs::rename(tmp, path)?;
     Ok(data)
 }
+pub mod vanilla;

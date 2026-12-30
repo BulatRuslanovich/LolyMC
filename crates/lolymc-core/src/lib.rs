@@ -58,4 +58,5 @@ pub fn assess(doc: &Value) -> Assessment {
         reason,
     }
 }
+pub mod launch;
 pub mod minecraft;
