@@ -45,6 +45,14 @@ fn verify(path: &Path, h: &str) -> Result<()> {
 }
 
 pub fn check_files(root: &Path, target: Target, doc: &Value) -> Result<Vec<String>> {
+    check_with_progress(root, target, doc, |_, _| {})
+}
+pub fn check_with_progress(
+    root: &Path,
+    target: Target,
+    doc: &Value,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<Vec<String>> {
     let p = target.preview(doc)?;
     let mut artifacts = std::collections::BTreeMap::new();
     for lib in doc["libraries"].as_array().ok_or("missing libraries")? {
@@ -96,11 +104,11 @@ pub fn check_files(root: &Path, target: Target, doc: &Value) -> Result<Vec<Strin
         let data: Value =
             serde_json::from_reader(io::BufReader::new(File::open(root.join(path))?))?;
         let mut seen = std::collections::HashSet::new();
-        for obj in data["objects"]
-            .as_object()
-            .ok_or("missing assets")?
-            .values()
-        {
+        let objects = data["objects"].as_object().ok_or("missing assets")?;
+        for (i, obj) in objects.values().enumerate() {
+            if i % 64 == 0 {
+                progress(i, objects.len())
+            }
             let h = obj["hash"]
                 .as_str()
                 .filter(|h| valid_hash(h))
