@@ -1,0 +1,189 @@
+use lolymc_core::{
+    instances::{Entry, valid_id, validate_memory},
+    launch::offline_id,
+};
+use lolymc_runtime::{
+    Result,
+    storage::{Library, new_id},
+};
+use std::path::Path;
+
+#[derive(Debug, Clone)]
+pub enum Change {
+    Name(String),
+    Version(String),
+    Group(String),
+    Root(String),
+    Java(String),
+    Memory(String),
+    Profile(String),
+    Jvm(String),
+    Advanced,
+}
+#[derive(Default, Clone)]
+pub struct Form {
+    pub name: String,
+    pub version: String,
+    pub group: String,
+    pub root: String,
+    pub java: String,
+    pub memory: String,
+    pub profile: String,
+    pub jvm: String,
+    pub advanced: bool,
+}
+
+fn options(raw: &str) -> Vec<String> {
+    raw.split_whitespace().map(str::to_owned).collect()
+}
+
+fn validate_root(path: &str) -> Result<()> {
+    if !Path::new(path).is_absolute() || path.contains(if cfg!(windows) { ';' } else { ':' }) {
+        return Err("Укажите абсолютный путь к папке данных без разделителя classpath".into());
+    }
+    Ok(())
+}
+
+impl Form {
+    pub fn edit(&mut self, change: Change) {
+        match change {
+            Change::Name(v) => self.name = v,
+            Change::Version(v) => self.version = v.trim().to_owned(),
+            Change::Group(v) => self.group = v,
+            Change::Root(v) => self.root = v,
+            Change::Java(v) => self.java = v,
+            Change::Memory(v) => self.memory = v,
+            Change::Profile(v) => self.profile = v,
+            Change::Jvm(v) => self.jvm = v,
+            Change::Advanced => self.advanced = !self.advanced,
+        }
+    }
+    pub fn from_instance(item: &Entry) -> Self {
+        Self {
+            name: item.name.clone(),
+            version: item.version.clone(),
+            group: item.group.clone(),
+            root: item.root.clone(),
+            java: item.overrides.java.clone(),
+            memory: item
+                .overrides
+                .memory_mib
+                .map(|m| m.to_string())
+                .unwrap_or_default(),
+            profile: item.overrides.profile.clone(),
+            jvm: item.overrides.jvm.join(" "),
+            advanced: true,
+        }
+    }
+    pub fn from_library(data: &Library) -> Self {
+        Self {
+            profile: data.nick.clone(),
+            root: data.root.clone(),
+            java: data.java.clone(),
+            memory: data.memory_mib.to_string(),
+            jvm: data.jvm.join(" "),
+            ..Default::default()
+        }
+    }
+    fn memory_limit(&self) -> Result<u32> {
+        let value = self
+            .memory
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| "Укажите память в МиБ")?;
+        validate_memory(value)?;
+        Ok(value)
+    }
+    pub fn instance(&self, existing: Option<&Entry>) -> Result<Entry> {
+        if self.name.trim().is_empty() || self.name.trim().chars().count() > 80 {
+            return Err("Введите название длиной до 80 символов".into());
+        }
+        if !valid_id(&self.version) {
+            return Err("Укажите версию Minecraft".into());
+        }
+        let mut item = existing
+            .cloned()
+            .unwrap_or_else(|| Entry::new(new_id(), self.name.clone(), self.version.clone()));
+        item.name = self.name.trim().into();
+        item.group = self.group.trim().into();
+        if existing.is_none() {
+            if !self.root.trim().is_empty() {
+                validate_root(self.root.trim())?;
+            }
+            item.root = self.root.trim().into();
+        }
+        item.overrides.java = self.java.trim().into();
+        item.overrides.profile = self.profile.trim().into();
+        item.overrides.memory_mib = if self.memory.trim().is_empty() {
+            None
+        } else {
+            Some(self.memory_limit()?)
+        };
+        item.overrides.jvm = options(&self.jvm);
+        item.validate()?;
+        Ok(item)
+    }
+    pub fn apply_defaults(&self, library: &Library, first: bool) -> Result<Library> {
+        let root = self.root.trim();
+        validate_root(root)?;
+        let nick = self.profile.trim();
+        offline_id(nick)?;
+        let mut next = library.clone();
+        if root != library.root {
+            // Moving the default must not silently switch existing worlds to another disk.
+            for entry in &mut next.instances {
+                if entry.root.is_empty() {
+                    entry.root = library.root.clone()
+                }
+            }
+        }
+        next.root = root.into();
+        next.nick = nick.into();
+        if first {
+            next.profiles.clear()
+        }
+        if !next.profiles.contains(&next.nick) {
+            next.profiles.push(next.nick.clone())
+        }
+        next.java = match self.java.trim() {
+            "" => "auto".to_owned(),
+            s => s.into(),
+        };
+        next.memory_mib = self.memory_limit()?;
+        next.jvm = options(&self.jvm);
+        next.validate()?;
+        Ok(next)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn changing_root_keeps_old_worlds_in_place() {
+        let root = if cfg!(windows) { "C:/Games" } else { "/games" };
+        let mut data = Library::new(root.into());
+        data.instances
+            .push(Entry::new("first".into(), "Example".into(), "1.21".into()));
+        let mut form = Form::from_library(&data);
+        form.root = format!("{root}/new");
+        let next = form.apply_defaults(&data, false).unwrap();
+        assert_eq!(next.instances[0].root, root);
+        assert_ne!(next.root, root);
+    }
+    #[test]
+    fn same_version_yields_distinct_ids() {
+        let form = Form {
+            name: "Ваниль".into(),
+            version: "26.3".into(),
+            ..Form::default()
+        };
+        let first = form.instance(None).unwrap();
+        let other = form.instance(None).unwrap();
+        assert_ne!(first.id, other.id);
+        assert_eq!(
+            first,
+            Form::from_instance(&first).instance(Some(&first)).unwrap()
+        );
+    }
+}

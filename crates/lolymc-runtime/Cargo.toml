@@ -13,4 +13,6 @@ zip = { version = "6", default-features = false, features = ["deflate"] }
 tempfile = "3"
 toml = "0.9"
 directories = "6"
+uuid = { version = "1", features = ["v4"] }
+url = "2"
 

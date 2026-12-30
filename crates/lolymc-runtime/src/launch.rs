@@ -1,95 +1,142 @@
 use crate::{
-    Result,
-    vanilla::{check_with_progress, metadata, unpack},
+    Result, java,
+    storage::{exclusive, instance_dir, path_string},
+    vanilla::{metadata, unpack},
 };
-use lolymc_core::{launch::Settings, minecraft::Target};
-use std::{path::Path, process::Command};
+use lolymc_core::{
+    instances::{DEFAULT_MEMORY, Entry, LaunchSettings},
+    launch::{LaunchOptions, Settings},
+    minecraft::Target,
+};
+use std::{
+    io::{BufRead, BufReader, Read},
+    path::Path,
+    process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+};
 
-fn java_major(java: &str) -> Result<u64> {
-    let probe = Command::new(java)
-        .args(["-XshowSettings:properties", "-version"])
-        .output()?;
-    if !probe.status.success() {
-        return Err("Java probe failed".into());
+#[derive(Default, Clone, Debug)]
+pub struct Cancel(Arc<AtomicBool>);
+impl Cancel {
+    pub fn request(&self) {
+        self.0.store(true, Ordering::Relaxed)
     }
-    let settings = String::from_utf8_lossy(&probe.stderr);
-    let property = |key: &str| {
-        settings
-            .lines()
-            .find_map(|line| line.trim().strip_prefix(key))
-    };
-    if !matches!(property("os.arch = "), Some("amd64" | "x86_64")) {
-        return Err("expected x86-64 JVM".into());
+    pub fn check(&self) -> Result<()> {
+        if self.0.load(Ordering::Relaxed) {
+            Err("operation cancelled".into())
+        } else {
+            Ok(())
+        }
     }
-    let version = property("java.specification.version = ").ok_or("missing Java version")?;
-    Ok(version.strip_prefix("1.").unwrap_or(version).parse()?)
-}
-
-pub fn launch(mode: &str, id: &str, root: &str, java: &str, name: &str) -> Result<()> {
-    launch_with_progress(mode, id, root, java, name, |_| {})
 }
 #[derive(Debug, Clone)]
 pub enum Progress {
     Assets(usize, usize),
     Running,
+    Log(String),
 }
-pub fn launch_with_progress(
+pub fn target() -> Result<Target> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Ok(Target::WindowsX64),
+        ("linux", "x86_64") => Ok(Target::LinuxX64),
+        _ => Err("unsupported host".into()),
+    }
+}
+
+pub fn launch(mode: &str, id: &str, root: &str, java: &str, name: &str) -> Result<()> {
+    let entry = Entry::new(id.into(), id.into(), id.into());
+    let settings = LaunchSettings {
+        root: root.into(),
+        java: java.into(),
+        nick: name.into(),
+        memory_mib: DEFAULT_MEMORY,
+        jvm: vec![],
+    };
+    // Keep CLI compatibility with the prototype's audit command.
+    let metadata_dir = Path::new(root).join("metadata/mojang");
+    let source = if metadata_dir.join("index.json").is_file() {
+        metadata_dir
+    } else {
+        ".cache/mojang".into()
+    };
+    launch_from(
+        mode,
+        &entry,
+        &settings,
+        &source,
+        &Cancel::default(),
+        |event| {
+            if let Progress::Log(line) = event {
+                println!("{line}")
+            }
+        },
+    )
+}
+
+pub fn launch_from(
     mode: &str,
-    id: &str,
-    root: &str,
-    java: &str,
-    name: &str,
+    entry: &Entry,
+    settings: &LaunchSettings,
+    source: &Path,
+    cancel: &Cancel,
     mut progress: impl FnMut(Progress),
 ) -> Result<()> {
     if !matches!(mode, "check" | "dry-run" | "play") {
         return Err("unknown mode".into());
     }
-    let target = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => Target::WindowsX64,
-        ("linux", "x86_64") => Target::LinuxX64,
-        _ => return Err("unsupported host".into()),
-    };
-    let doc = metadata(Path::new(".cache/mojang"), id)?;
-    let root = std::path::absolute(root)?;
+    entry.validate()?;
+    cancel.check()?;
+    let target = target()?;
+    let id = &entry.version;
+    let doc = metadata(source, id)?;
+    let root = std::path::absolute(&settings.root)?;
     if !root.is_dir() {
         return Err("installation root must exist".into());
     }
-    let java = if Path::new(java).components().count() > 1 {
-        std::path::absolute(java)?
-    } else {
-        java.into()
-    };
+    let major = target.preview(&doc)?.java_major;
+    let exe = java::resolve(&root, &settings.java, major)?;
     let native = tempfile::Builder::new().prefix("lolymc-").tempdir()?;
-    let plan = target.launch_plan(
+    let mut plan = target.launch_for(
         &doc,
         Settings {
-            root: root.to_str().ok_or("invalid root")?,
-            java: java.to_str().ok_or("invalid JVM path")?,
-            name,
-            natives: native.path().to_str().ok_or("invalid native directory")?,
+            root: &path_string(&root)?,
+            java: &path_string(&exe)?,
+            name: &settings.nick,
+            natives: &path_string(native.path())?,
+        },
+        LaunchOptions {
+            instance: Some(&entry.id),
+            memory_mib: Some(settings.memory_mib),
+            extra_jvm: &settings.jvm,
+            asset_index: None,
         },
     )?;
-    let major = java_major(&plan.java)?;
-    if major != plan.major {
-        return Err(format!("Minecraft {id} needs Java {}, found {major}", plan.major).into());
-    }
-    let errors = check_with_progress(&root, target, &doc, |done, total| {
-        progress(Progress::Assets(done, total))
-    })?;
+    let errors =
+        crate::vanilla::verify_installation(&root, target, &doc, cancel, |done, total| {
+            progress(Progress::Assets(done, total))
+        })?;
     if !errors.is_empty() {
-        for line in &errors {
-            eprintln!("{line}")
+        for line in errors.iter().take(50) {
+            progress(Progress::Log(line.clone()))
         }
         return Err(format!("{} missing or corrupt files", errors.len()).into());
     }
-    println!(
+    progress(Progress::Log(format!(
         "Minecraft {id}, Java {major}, {} classpath entries. File checks passed.",
         plan.classpath.len()
-    );
+    )));
     if mode == "check" {
         return Ok(());
     }
-    let mut command = Command::new(&plan.java);
+    let dir = instance_dir(&root, entry)?;
+    std::fs::create_dir_all(&dir)?;
+    let _guard = exclusive(&dir.join(".lolymc.lock"))?;
+    let mut command = java::command(&exe);
     if mode == "dry-run" {
         if major < 9 {
             return Err("Java --dry-run requires Java 9 or newer".into());
@@ -97,19 +144,89 @@ pub fn launch_with_progress(
         command.arg("--dry-run");
     }
     for rel in target.preview(&doc)?.extract {
+        cancel.check()?;
         unpack(&root.join("libraries").join(rel), native.path())?;
     }
-    std::fs::create_dir_all(&plan.working_dir)?;
+    java::shorten_classpath(&mut plan, native.path())?;
+    cancel.check()?;
     let mut child = command
         .current_dir(&plan.working_dir)
         .args(&plan.jvm)
         .arg(&plan.main_class)
         .args(&plan.game)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()?;
     progress(Progress::Running);
+    let (sender, receiver) = mpsc::sync_channel(256);
+    let stdout = child.stdout.take().ok_or("missing stdout pipe")?;
+    let stderr = child.stderr.take().ok_or("missing stderr pipe")?;
+    let out_sender = sender.clone();
+    thread::spawn(move || pump(stdout, out_sender));
+    thread::spawn(move || pump(stderr, sender));
+    for line in receiver {
+        progress(Progress::Log(line));
+    }
     let status = child.wait()?;
     if !status.success() {
         return Err(format!("Java exited with {status}").into());
     }
     Ok(())
+}
+
+fn pump(stream: impl Read, sender: mpsc::SyncSender<String>) {
+    let mut reader = BufReader::new(stream);
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        let result = reader
+            .by_ref()
+            .take(16 * 1024)
+            .read_until(b'\n', &mut buffer);
+        if !matches!(result,Ok(n) if n>0) {
+            break;
+        }
+        let line = String::from_utf8_lossy(&buffer);
+        let text = redact(line.trim_end());
+        if sender.send(text).is_err() {
+            break;
+        }
+    }
+}
+fn redact(line: &str) -> String {
+    let lower = line.to_ascii_lowercase();
+    if [
+        "accesstoken",
+        "access_token",
+        "authorization:",
+        "bearer ",
+        "--clientid",
+        "--xuid",
+        "refresh_token",
+    ]
+    .iter()
+    .any(|key| lower.contains(key))
+    {
+        "[credentials omitted]".into()
+    } else {
+        line.chars()
+            .filter(|c| !c.is_control() || *c == '\t')
+            .take(4096)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn logs_are_bounded_and_filter_sensitive_lines() {
+        let (sender, receiver) = mpsc::sync_channel(5);
+        let data = format!("ok\r\nAuthorization: Bearer abc\n{}\n", "x".repeat(9000));
+        pump(data.as_bytes(), sender);
+        let lines: Vec<_> = receiver.into_iter().collect();
+        assert_eq!(lines[0], "ok");
+        assert!(!lines[1].contains("abc"));
+        assert_eq!(lines[2].len(), 4096);
+    }
 }

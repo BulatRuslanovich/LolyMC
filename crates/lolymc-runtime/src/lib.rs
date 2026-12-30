@@ -53,6 +53,7 @@ pub fn read(
     fs::rename(tmp, path)?;
     Ok(data)
 }
+pub mod java;
 pub mod launch;
 pub mod storage;
 pub mod vanilla;

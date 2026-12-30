@@ -9,7 +9,10 @@ use std::{
 };
 
 pub fn metadata(dir: &Path, id: &str) -> Result<Value> {
-    let index: Index = serde_json::from_slice(&std::fs::read(dir.join("index.json"))?)?;
+    let index: Index = serde_json::from_slice(
+        &std::fs::read(dir.join("index.json"))
+            .map_err(|e| format!("{}: {e}", dir.join("index.json").display()))?,
+    )?;
     let e = index
         .versions
         .iter()
@@ -51,6 +54,21 @@ pub fn check_with_progress(
     root: &Path,
     target: Target,
     doc: &Value,
+    progress: impl FnMut(usize, usize),
+) -> Result<Vec<String>> {
+    verify_installation(
+        root,
+        target,
+        doc,
+        &crate::launch::Cancel::default(),
+        progress,
+    )
+}
+pub fn verify_installation(
+    root: &Path,
+    target: Target,
+    doc: &Value,
+    cancel: &crate::launch::Cancel,
     mut progress: impl FnMut(usize, usize),
 ) -> Result<Vec<String>> {
     let p = target.preview(doc)?;
@@ -73,6 +91,7 @@ pub fn check_with_progress(
     }
     let mut errors = Vec::new();
     let mut check = |rel: &str, hash: &str| -> Result<bool> {
+        cancel.check()?;
         if !safe_relative(rel) {
             return Err("invalid relative file name".into());
         }

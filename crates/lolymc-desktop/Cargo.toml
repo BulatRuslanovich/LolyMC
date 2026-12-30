@@ -5,4 +5,5 @@ edition = "2024"
 
 [dependencies]
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "thread-pool", "crisp", "x11", "wayland", "image-without-codecs"] }
+lolymc-core = { version = "0.0.1-dev", path = "../lolymc-core" }
 lolymc-runtime = { path = "../lolymc-runtime" }

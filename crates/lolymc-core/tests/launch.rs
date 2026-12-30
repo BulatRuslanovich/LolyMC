@@ -45,12 +45,43 @@ fn rejects_unsafe_paths() {
         "a\\..\\b",
         "C:evil",
         "a//b",
+        "aux.json",
+        "lpt1",
+        "PRN",
+        ".",
+        "COM2.bin",
+        "nul",
+        "folder/invalid*",
     ] {
         assert!(!safe_relative(k));
     }
     let mut d = fixture();
     d["id"] = json!("../../escape");
     assert!(Target::WindowsX64.launch_plan(&d, settings()).is_err());
+}
+#[test]
+fn two_instances_share_files_but_do_not_share_worlds() {
+    let options = |id| lolymc_core::launch::LaunchOptions {
+        instance: Some(id),
+        memory_mib: Some(4096),
+        extra_jvm: &[],
+        asset_index: None,
+    };
+    let first = Target::WindowsX64
+        .launch_for(&fixture(), settings(), options("one"))
+        .unwrap();
+    let second = Target::WindowsX64
+        .launch_for(&fixture(), settings(), options("two"))
+        .unwrap();
+    assert_eq!(first.classpath, second.classpath);
+    assert_ne!(first.working_dir, second.working_dir);
+    assert_eq!(first.jvm[0], "-Xmx4096M");
+    assert_eq!(first.game[1], first.working_dir);
+    assert!(
+        Target::WindowsX64
+            .launch_for(&fixture(), settings(), options("../escape"))
+            .is_err()
+    );
 }
 #[test]
 fn unknown_variable_fails_closed() {

@@ -1,7 +1,10 @@
-use crate::{App, Msg, Page, art};
+use crate::{App, Change, Msg, Page, art};
 use iced::{
     Alignment, Color, Element, Fill, Font, Theme, border, color, font,
-    widget::{button, column, container, image, row, scrollable, space, stack, text, text_input},
+    widget::{
+        button, column, container, image, pick_list, row, scrollable, space, stack, text,
+        text_input,
+    },
 };
 const INK: Color = color!(0xf5f3fc);
 const MUTED: Color = color!(0xb2afc5);
@@ -49,68 +52,58 @@ fn scene<'a>(i: usize, h: u32) -> Element<'a, Msg> {
         .height(h)
         .into()
 }
+fn input<'a>(hint: &str, value: &str, change: fn(String) -> Change) -> Element<'a, Msg> {
+    text_input(hint, value)
+        .on_input(move |value| Msg::Edit(change(value)))
+        .padding(12)
+        .into()
+}
 impl App {
     pub fn shell(&self) -> Element<'_, Msg> {
         let mut side = column![
             row![text("◆").color(LILAC).size(24), bold("LolyMC", 23)].spacing(10),
-            space::vertical().height(22),
-            note("МЕНЮ")
+            space::vertical().height(22)
         ]
         .spacing(9);
-        for (label, page) in [
-            ("Библиотека", Page::Library),
-            ("Активность", Page::Activity),
-            ("Настройки", Page::Settings),
-        ] {
-            side = side.push(action(label, Msg::Go(page), self.page == page).width(Fill))
-        }
-        let sidebar = container(
-            side.push(space::vertical())
+        if self.page != Page::Welcome {
+            for (label, page) in [
+                ("Библиотека", Page::Library),
+                ("Активность", Page::Activity),
+                ("Настройки", Page::Settings),
+            ] {
+                side = side.push(action(label, Msg::Go(page), self.page == page).width(Fill))
+            }
+            side = side
+                .push(space::vertical())
                 .push(note("Локальный профиль"))
-                .push(bold(&self.nick, 17))
-                .push(note("Прототип   /   0.0.2")),
-        )
+                .push(
+                    pick_list(
+                        self.data.profiles.as_slice(),
+                        Some(&self.data.nick),
+                        Msg::SwitchProfile,
+                    )
+                    .width(Fill)
+                    .padding(10),
+                );
+        } else {
+            side = side
+                .push(space::vertical())
+                .push(note("Данные хранятся на этом компьютере"));
+        }
+        let sidebar = container(side.push(note(if self.demo {
+            "Демонстрация"
+        } else {
+            env!("CARGO_PKG_VERSION")
+        })))
         .padding([30, 18])
         .width(200)
         .height(Fill)
         .style(|_| container::background(color!(0x191922)));
         let content = match self.page {
             Page::Library => self.library(),
-            Page::Create => self.create(),
+            Page::Create | Page::Edit | Page::Settings | Page::Welcome => self.editor(),
             Page::Details => self.details(),
-            Page::Settings => column![
-                bold("Настройки запуска", 29),
-                note("Настройки сохраняются при выходе из раздела. В режиме демо сохранение отключено."),
-                text("Абсолютный путь к подготовленной установке"),
-                text_input("Папка с assets, libraries и versions", &self.root)
-                    .on_input(Msg::Root)
-                    .padding(12),
-                text("Java x64"),
-                text_input("java или путь к исполняемому файлу", &self.java)
-                    .on_input(Msg::Java)
-                    .padding(12),
-                text("Игровой ник"),
-                text_input("Steve", &self.nick)
-                    .on_input(Msg::Nick)
-                    .padding(12),
-                action("К библиотеке", Msg::Go(Page::Library), true)
-            ]
-            .spacing(18)
-            .max_width(620)
-            .into(),
-            Page::Activity => column![
-                bold("Активность", 29),
-                self.progress
-                    .map(|v| iced::widget::progress_bar(0.0..=1., v)),
-                text(if self.status.is_empty() {
-                    "Запусков пока нет"
-                } else {
-                    &self.status
-                }),
-                action("К библиотеке", Msg::Go(Page::Library), false)
-            ]
-            .spacing(20)
-            .into(),
+            Page::Activity => self.activity(),
         };
         container(row![
             sidebar,
@@ -134,30 +127,128 @@ impl App {
         .style(|_| container::background(BASE))
         .into()
     }
-    fn create(&self) -> Element<'_, Msg> {
-        let mut form = column![
-            bold("Добавить Vanilla", 29),
-            note("Подключите уже установленную версию."),
-            text("Название"),
-            text_input("Например, Мой мир", &self.name)
-                .on_input(Msg::Name)
-                .padding(12),
-            text("Версия из манифеста Mojang"),
-            text_input("Например, 26.3", &self.version)
-                .on_input(Msg::Version)
-                .padding(12),
-            note("Одна локальная запись на версию. Название до 28 символов.")
+    fn activity(&self) -> Element<'_, Msg> {
+        let mut top = column![
+            bold("Активность", 29),
+            text(if self.status.is_empty() {
+                "Запусков пока нет"
+            } else {
+                &self.status
+            })
         ]
-        .spacing(16)
-        .max_width(620);
-        if self.can_create() {
-            form = form.push(action("Добавить в библиотеку", Msg::Create, true));
+        .spacing(16);
+        if let Some(value) = self.progress {
+            top = top.push(iced::widget::progress_bar(0.0..=1., value))
         }
-        form.push(action("Отмена", Msg::Go(Page::Library), false))
+        if self.job.is_some() && !self.running {
+            top = top.push(action("Отменить", Msg::Cancel, false))
+        }
+        if !self.logs.is_empty() {
+            let mut lines = column![].spacing(4);
+            for line in self.logs.iter().rev() {
+                lines = lines.push(text(line).font(Font::MONOSPACE).size(13).color(MUTED));
+            }
+            top = top
+                .push(bold("Журнал запуска", 18))
+                .push(scrollable(lines).height(380));
+        }
+        top.push(action("К библиотеке", Msg::Go(Page::Library), false))
             .into()
     }
+    fn editor(&self) -> Element<'_, Msg> {
+        let f = &self.form;
+        let global = matches!(self.page, Page::Welcome | Page::Settings);
+        let mut form = column![].spacing(13).max_width(730);
+        if global {
+            if self.page == Page::Welcome {
+                form = form
+                    .push(scene(0, 148))
+                    .push(bold("Добро пожаловать в LolyMC", 30))
+                    .push(note(
+                        "Создайте локальный профиль. Регистрация и интернет не нужны.",
+                    ));
+            } else {
+                form = form.push(bold("Настройки", 29))
+            }
+            form=form.push(text("Игровой ник"))
+             .push(input("Например, Steve",&f.profile,Change::Profile))
+             .push(note("Новый ник создаёт отдельный профиль. На серверах у него могут быть другие права и инвентарь."))
+             .push(text("Папка для новых сборок"))
+             .push(input("Полный путь",&f.root,Change::Root));
+        } else {
+            form = form
+                .push(bold(
+                    if self.page == Page::Create {
+                        "Новая сборка"
+                    } else {
+                        "Параметры сборки"
+                    },
+                    29,
+                ))
+                .push(text("Название"))
+                .push(input("Например, Мой мир", &f.name, Change::Name));
+            if self.page == Page::Create {
+                form = form.push(text("Версия Minecraft")).push(input(
+                    "Например, 26.3",
+                    &f.version,
+                    Change::Version,
+                ));
+            }
+            form = form.push(input("Группа (необязательно)", &f.group, Change::Group));
+        }
+        form = form.push(action(
+            if f.advanced {
+                "Скрыть дополнительные параметры"
+            } else {
+                "Дополнительные параметры"
+            },
+            Msg::Edit(Change::Advanced),
+            false,
+        ));
+        if f.advanced {
+            if !global {
+                form = form
+                    .push(note(
+                        "Оставьте поле пустым, чтобы использовать общие настройки.",
+                    ))
+                    .push(input("Ник для этой сборки", &f.profile, Change::Profile));
+                if self.page == Page::Create {
+                    form = form.push(input("Другая папка данных", &f.root, Change::Root))
+                }
+            }
+            form = form
+                .push(text("Java x64"))
+                .push(input("auto или путь к Java", &f.java, Change::Java))
+                .push(text("Оперативная память, МиБ"))
+                .push(input("По умолчанию", &f.memory, Change::Memory))
+                .push(text("Параметры JVM"))
+                .push(input("Например, -XX:+UseG1GC", &f.jvm, Change::Jvm));
+        }
+        let mut actions = row![action(
+            match self.page {
+                Page::Welcome => "Начать",
+                Page::Create => "Создать сборку",
+                _ => "Сохранить",
+            },
+            Msg::Submit,
+            true
+        )]
+        .spacing(12);
+        if self.page != Page::Welcome {
+            actions = actions.push(action(
+                "Отмена",
+                Msg::Go(if self.page == Page::Edit {
+                    Page::Details
+                } else {
+                    Page::Library
+                }),
+                false,
+            ));
+        }
+        form.push(actions).into()
+    }
     fn library(&self) -> Element<'_, Msg> {
-        if self.items.is_empty() {
+        if self.data.instances.is_empty() {
             return column![
  bold("Библиотека",28),
  scene(0,208),
@@ -166,19 +257,19 @@ impl App {
  row![action("Добавить Vanilla",Msg::Go(Page::Create),true),action("Настройки запуска",Msg::Go(Page::Settings),false)].spacing(10)
  ].spacing(20).into();
         }
-        let item = &self.items[self.selected];
-        let cta = if item.demo {
-            action("Открыть сборку", Msg::Select(self.selected), true)
-        } else if self.busy {
+        let item = &self.data.instances[self.selected()];
+        let cta = if self.demo {
+            action("Открыть сборку", Msg::Select(self.selected()), true)
+        } else if self.job.is_some() {
             action("Активность", Msg::Go(Page::Activity), true)
         } else {
             action("Играть", Msg::Play, true)
         };
         let hero = stack![
-            scene(self.selected, 208),
+            scene(self.selected(), 208),
             container(
                 column![
-                    text(if item.demo {
+                    text(if self.demo {
                         "ДЕМО-СБОРКА"
                     } else {
                         "VANILLA"
@@ -187,9 +278,13 @@ impl App {
                     .color(LILAC),
                     bold(&item.name, 31),
                     text(format!(
-                        "Minecraft  {}    /    {} модов",
+                        "Minecraft  {}    /    {}",
                         item.version,
-                        item.mods.len()
+                        if self.demo {
+                            "Демо".to_string()
+                        } else {
+                            item.settings(&self.data.defaults()).nick
+                        }
                     ))
                     .size(15),
                     space::vertical().height(4),
@@ -204,6 +299,8 @@ impl App {
             row![
                 bold("Библиотека", 28),
                 space::horizontal(),
+                action("Обновить", Msg::Rescan, false),
+                space::horizontal().width(10),
                 action("+   Добавить сборку", Msg::Go(Page::Create), true)
             ]
             .align_y(Alignment::Center),
@@ -213,8 +310,9 @@ impl App {
                     .on_input(Msg::Search)
                     .padding(11)
                     .width(Fill),
-                action("Сетка", Msg::Layout(false), !self.compact),
-                action("Список", Msg::Layout(true), self.compact)
+                action("Избранное", Msg::FilterFavorites, self.favorites),
+                action("Сетка", Msg::Layout(false), !self.data.compact),
+                action("Список", Msg::Layout(true), self.data.compact)
             ]
             .spacing(8)
             .align_y(Alignment::Center)
@@ -222,27 +320,41 @@ impl App {
         .spacing(20);
         let search = self.query.to_lowercase();
         let found: Vec<_> = self
-            .items
+            .data
+            .instances
             .iter()
             .enumerate()
-            .filter(|(_, i)| i.name.to_lowercase().contains(&search) || i.version.contains(&search))
+            .filter(|(_, i)| {
+                (!self.favorites || i.favorite)
+                    && (i.name.to_lowercase().contains(&search)
+                        || i.version.to_lowercase().contains(&search)
+                        || i.group.to_lowercase().contains(&search))
+            })
             .collect();
         if found.is_empty() {
             page = page.push(note(
                 "Таких сборок нет. Попробуйте другую версию или название.",
             ))
         }
-        for group in found.chunks(if self.compact { 1 } else { 4 }) {
+        for group in found.chunks(if self.data.compact { 1 } else { 4 }) {
             let mut line = row![].spacing(16);
             for &(idx, it) in group {
                 let meta = text(format!(
                     "{}    /    {}",
                     it.version,
-                    if it.demo { "Демо" } else { "Vanilla" }
+                    if self.demo {
+                        "Демо"
+                    } else if it.favorite {
+                        "★"
+                    } else if !it.group.is_empty() {
+                        it.group.as_str()
+                    } else {
+                        "Vanilla"
+                    }
                 ))
                 .size(14)
                 .color(MUTED);
-                let face: Element<'_, Msg> = if self.compact {
+                let face: Element<'_, Msg> = if self.data.compact {
                     row![
                         container(scene(idx, 48)).width(92),
                         bold(&it.name, 17),
@@ -279,7 +391,7 @@ impl App {
                         }),
                 );
             }
-            if !self.compact {
+            if !self.data.compact {
                 for _ in group.len()..4 {
                     line = line.push(space::horizontal())
                 }
@@ -289,26 +401,50 @@ impl App {
         page.into()
     }
     fn details(&self) -> Element<'_, Msg> {
-        let it = &self.items[self.selected];
+        let Some(it) = self.current() else {
+            return self.library();
+        };
+        let selected = self.selected();
         let mut col = column![
-            action("Назад", Msg::Go(Page::Library), false),
-            scene(self.selected, 168),
+            row![
+                action("Назад", Msg::Go(Page::Library), false),
+                space::horizontal(),
+                action(
+                    if it.favorite {
+                        "В избранном"
+                    } else {
+                        "В избранное"
+                    },
+                    Msg::Favorite,
+                    it.favorite
+                ),
+                action("Параметры", Msg::Go(Page::Edit), false)
+            ]
+            .spacing(10),
+            scene(selected, 168),
             bold(&it.name, 30),
             text(format!("Minecraft  {}", it.version))
         ]
         .spacing(16);
-        if it.demo {
+        if self.demo {
             col = col
                 .push(note(
-                    "Демонстрационные данные. Для игры добавьте локальную Vanilla.",
+                    "Демонстрационные данные. Для игры откройте обычный режим.",
                 ))
                 .push(
                     text_input("Найти мод", &self.query)
                         .on_input(Msg::Search)
                         .padding(12),
                 );
+            let mods: &[&str] = match it.id.as_str() {
+                "demo-0" => &["Sodium", "Iris", "Mod Menu", "Lithium"],
+                "demo-1" => &["Create", "Flywheel", "JEI"],
+                "demo-2" => &["Biomes O’ Plenty", "JourneyMap"],
+                "demo-3" => &["Xaero’s Minimap", "AppleSkin"],
+                _ => &[],
+            };
             let mut count = 0;
-            for name in &it.mods {
+            for name in mods {
                 if name.to_lowercase().contains(&self.query.to_lowercase()) {
                     col = col.push(text(*name));
                     count += 1
@@ -317,10 +453,20 @@ impl App {
             if count == 0 {
                 col = col.push(note("Моды не найдены"))
             }
-        } else if self.busy {
-            col = col.push(action("Активность", Msg::Go(Page::Activity), true))
         } else {
-            col = col.push(action("Играть", Msg::Play, true))
+            let settings = it.settings(&self.data.defaults());
+            col = col.push(
+                text(format!(
+                    "{}    /    {} МиБ    /    Java {}",
+                    settings.nick, settings.memory_mib, settings.java
+                ))
+                .color(MUTED),
+            );
+            if self.job.is_some() {
+                col = col.push(action("Активность", Msg::Go(Page::Activity), true))
+            } else {
+                col = col.push(action("Играть", Msg::Play, true))
+            }
         }
         col.into()
     }

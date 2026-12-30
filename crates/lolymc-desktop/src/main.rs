@@ -1,13 +1,20 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod art;
-use lolymc_runtime::launch::Progress;
-use lolymc_runtime::storage::{Entry, Library, Store};
+mod forms;
 mod ui;
+use forms::{Change, Form};
 use iced::{Element, Task, Theme};
-use std::path::Path;
+use lolymc_runtime::{
+    Result as RuntimeResult,
+    launch::{Cancel, Progress},
+    storage::{self, Entry, Library, Store},
+};
+use std::{collections::VecDeque, path::Path};
 
 fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
-        .title("LolyMC   /   Прототип")
+        .title("LolyMC")
         .window(iced::window::Settings {
             size: iced::Size::new(1160., 760.),
             min_size: Some(iced::Size::new(920., 620.)),
@@ -19,265 +26,327 @@ fn main() -> iced::Result {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Page {
+    Welcome,
     Library,
     Create,
     Details,
+    Edit,
     Settings,
     Activity,
 }
+
 #[derive(Clone, Debug)]
 enum Msg {
     Go(Page),
     Select(usize),
     Search(String),
     Layout(bool),
-    Name(String),
-    Version(String),
-    Create,
-    Root(String),
-    Java(String),
-    Nick(String),
+    Edit(Change),
+    Submit,
+    Favorite,
+    FilterFavorites,
+    SwitchProfile(String),
+    Rescan,
     Play,
+    Cancel,
     Progress(Progress),
     Finished(Result<(), String>),
 }
-#[derive(Clone)]
-struct Instance {
-    name: String,
-    version: String,
-    mods: Vec<&'static str>,
-    demo: bool,
-}
+
 struct App {
     store: Option<Store>,
     storage_error: String,
+    demo: bool,
     page: Page,
-    items: Vec<Instance>,
-    selected: usize,
+    data: Library,
+    form: Form,
     query: String,
-    compact: bool,
-    name: String,
-    version: String,
-    root: String,
-    java: String,
-    nick: String,
-    busy: bool,
+    favorites: bool,
+    job: Option<Cancel>,
+    running: bool,
     progress: Option<f32>,
     status: String,
+    logs: VecDeque<String>,
 }
 
 impl App {
     fn new() -> Self {
-        let mut app = Self::demo();
-        if std::env::args().any(|a| a == "--demo") {
-            return app;
+        if std::env::args_os().any(|a| a == "--demo") {
+            return Self::demo();
         }
-        app.items.clear();
-        match Store::local() {
-            Ok((store, state)) => {
-                app.store = Some(store);
-                if let Some(state) = state {
-                    app.root = state.root;
-                    app.java = state.java;
-                    app.nick = state.nick;
-                    app.compact |= state.compact;
-                    app.items = state
-                        .instances
-                        .into_iter()
-                        .map(|i| Instance {
-                            name: i.name,
-                            version: i.version,
-                            mods: vec![],
-                            demo: false,
-                        })
-                        .collect();
-                    app.selected = app
-                        .items
-                        .iter()
-                        .position(|i| Some(&i.version) == state.selected.as_ref())
-                        .unwrap_or(0);
-                }
-            }
+        let mut app = match Self::open() {
+            Ok(app) => app,
             Err(e) => {
-                app.storage_error = format!("Настройки недоступны. Изменения не сохранятся. {e}")
+                let mut app = Self::empty(Library::new(String::new()));
+                app.storage_error = format!("Не удалось открыть библиотеку. {e}");
+                app
             }
+        };
+        if std::env::args_os().any(|a| a == "--compact") {
+            app.data.compact = true
         }
         app
     }
-    fn save(&mut self) {
-        let Some(store) = &self.store else { return };
-        let data = Library {
-            schema: 1,
-            root: self.root.clone(),
-            java: self.java.clone(),
-            nick: self.nick.clone(),
-            compact: self.compact,
-            selected: self.items.get(self.selected).map(|i| i.version.clone()),
-            instances: self
-                .items
-                .iter()
-                .filter(|i| !i.demo)
-                .map(|i| Entry {
-                    name: i.name.clone(),
-                    version: i.version.clone(),
-                })
-                .collect(),
-        };
-        self.storage_error = match store.save(&data) {
-            Ok(()) => String::new(),
-            Err(e) => format!("Не удалось сохранить настройки. {e}"),
-        };
-    }
-    fn demo() -> Self {
-        let mut items = Vec::new();
-        for (name, version, mods) in [
-            (
-                "Тихая долина",
-                "1.21.1",
-                vec!["Sodium", "Iris", "Mod Menu", "Lithium"],
-            ),
-            ("Северный лес", "1.20.1", vec!["Create", "Flywheel", "JEI"]),
-            (
-                "Красные пески",
-                "1.16.5",
-                vec!["Biomes O’ Plenty", "JourneyMap"],
-            ),
-            (
-                "Звёздный край",
-                "1.18.2",
-                vec!["Xaero’s Minimap", "AppleSkin"],
-            ),
-        ] {
-            items.push(Instance {
-                name: name.into(),
-                version: version.into(),
-                mods,
-                demo: true,
-            })
+    fn open() -> RuntimeResult<Self> {
+        let (store, state) = Store::local()?;
+        let first = state.is_none();
+        let data = state.unwrap_or(store.initial()?);
+        let mut app = Self::empty(data);
+        app.store = Some(store);
+        if first {
+            app.go(Page::Welcome)
+        } else if let Err(e) = app.rescan() {
+            app.storage_error = e.to_string();
         }
+        Ok(app)
+    }
+    fn empty(data: Library) -> Self {
         Self {
-            items,
+            data,
             store: None,
             storage_error: String::new(),
+            demo: false,
             page: Page::Library,
-            selected: 0,
+            form: Form::default(),
             query: String::new(),
-            compact: std::env::args().any(|arg| arg == "--compact"),
-            name: String::new(),
-            version: String::new(),
-            root: String::new(),
-            java: "java".into(),
-            nick: "Steve".into(),
-            busy: false,
+            favorites: false,
+            job: None,
+            running: false,
             progress: None,
             status: String::new(),
+            logs: VecDeque::new(),
         }
+    }
+    fn demo() -> Self {
+        let mut app = Self::empty(Library::new(String::new()));
+        app.demo = true;
+        app.data.compact = std::env::args_os().any(|a| a == "--compact");
+        for (i, (name, version)) in [
+            ("Тихая долина", "1.21.1"),
+            ("Северный лес", "1.20.1"),
+            ("Красные пески", "1.16.5"),
+            ("Звёздный край", "1.18.2"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            app.data
+                .instances
+                .push(Entry::new(format!("demo-{i}"), name.into(), version.into()));
+        }
+        app
+    }
+    fn selected(&self) -> usize {
+        self.data
+            .instances
+            .iter()
+            .position(|i| Some(&i.id) == self.data.selected.as_ref())
+            .unwrap_or_default()
+    }
+    fn current(&self) -> Option<&Entry> {
+        self.data.instances.get(self.selected())
+    }
+    fn persist(&mut self, next: Library) -> RuntimeResult<()> {
+        if !self.demo {
+            self.store
+                .as_ref()
+                .ok_or("Недоступно хранилище настроек")?
+                .save(&next)?
+        }
+        self.data = next;
+        Ok(())
+    }
+    fn rescan(&mut self) -> RuntimeResult<()> {
+        if self.demo {
+            return Ok(());
+        }
+        let (found, warnings) = storage::discover(Path::new(&self.data.root))?;
+        let mut next = self.data.clone();
+        let mut known: std::collections::HashSet<_> = next
+            .instances
+            .iter()
+            .map(|item| item.id.to_lowercase())
+            .collect();
+        for entry in found {
+            if known.insert(entry.id.to_lowercase()) {
+                next.instances.push(entry)
+            }
+        }
+        if next.instances.len() != self.data.instances.len() {
+            self.persist(next)?
+        }
+        self.storage_error = warnings.join("\n");
+        Ok(())
     }
     fn go(&mut self, page: Page) {
-        if self.page == Page::Settings {
-            self.save()
+        match page {
+            Page::Create => self.form = Form::default(),
+            Page::Settings | Page::Welcome => self.form = Form::from_library(&self.data),
+            Page::Edit => {
+                if let Some(current) = self.current() {
+                    self.form = Form::from_instance(current)
+                } else {
+                    return;
+                }
+            }
+            Page::Details if self.current().is_none() => return,
+            _ => {}
         }
         self.page = page;
-        self.query.clear()
+        self.query.clear();
     }
-    fn can_create(&self) -> bool {
-        !self.name.trim().is_empty()
-            && self.name.chars().count() <= 28
-            && !self.version.is_empty()
-            && self.version.len() <= 40
-            && self
-                .version
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
-            && self
-                .items
-                .iter()
-                .all(|i| i.demo || i.version != self.version)
+    fn store_item(&mut self, item: Entry) -> RuntimeResult<()> {
+        let mut next = self.data.clone();
+        if !self.demo {
+            let settings = item.settings(&next.defaults());
+            storage::write_record(Path::new(&settings.root), &item)?;
+        }
+        next.selected = Some(item.id.clone());
+        if let Some(existing) = next.instances.iter_mut().find(|i| i.id == item.id) {
+            *existing = item
+        } else {
+            next.instances.push(item)
+        }
+        self.persist(next)
+    }
+    fn submit(&mut self) -> RuntimeResult<()> {
+        match self.page {
+            Page::Welcome | Page::Settings => {
+                let data = self
+                    .form
+                    .apply_defaults(&self.data, self.page == Page::Welcome)?;
+                if !self.demo {
+                    storage::ensure_root(Path::new(&data.root))?
+                }
+                self.persist(data)?;
+                self.go(Page::Library);
+                self.rescan()?;
+            }
+            Page::Create | Page::Edit => {
+                let existing = if self.page == Page::Edit {
+                    self.current()
+                } else {
+                    None
+                };
+                let item = self.form.instance(existing)?;
+                self.store_item(item)?;
+                self.favorites = false;
+                self.go(Page::Details);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    fn play(&mut self) -> Task<Msg> {
+        if self.job.is_some() || self.demo {
+            return Task::none();
+        }
+        let Some(item) = self.current().cloned() else {
+            return Task::none();
+        };
+        let settings = item.settings(&self.data.defaults());
+        let cancel = Cancel::default();
+        self.job = Some(cancel.clone());
+        self.status = format!("Проверка Minecraft {}…", item.version);
+        self.logs.clear();
+        self.go(Page::Activity);
+        let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
+        std::thread::spawn(move || {
+            let source = Path::new(&settings.root).join("metadata/mojang");
+            let result = lolymc_runtime::launch::launch_from(
+                "play",
+                &item,
+                &settings,
+                &source,
+                &cancel,
+                |event| {
+                    let _ = sender.unbounded_send(Msg::Progress(event));
+                },
+            );
+            let _ = sender.unbounded_send(Msg::Finished(result.map_err(|e| e.to_string())));
+        });
+        Task::run(receiver, std::convert::identity)
     }
     fn update(&mut self, msg: Msg) -> Task<Msg> {
+        match self.handle(msg) {
+            Ok(task) => task,
+            Err(e) => {
+                self.storage_error = e.to_string();
+                Task::none()
+            }
+        }
+    }
+    fn handle(&mut self, msg: Msg) -> RuntimeResult<Task<Msg>> {
+        if self.store.is_some() || self.demo {
+            self.storage_error.clear()
+        }
         match msg {
             Msg::Go(page) => self.go(page),
             Msg::Select(i) => {
-                self.selected = i;
-                self.save();
-                self.go(Page::Details)
+                if let Some(item) = self.data.instances.get(i) {
+                    let mut next = self.data.clone();
+                    next.selected = Some(item.id.clone());
+                    self.persist(next)?;
+                    self.go(Page::Details)
+                }
+            }
+            Msg::Edit(change) => self.form.edit(change),
+            Msg::Submit => self.submit()?,
+            Msg::Rescan => self.rescan()?,
+            Msg::Favorite => {
+                if let Some(mut item) = self.current().cloned() {
+                    item.favorite = !item.favorite;
+                    self.store_item(item)?;
+                }
+            }
+            Msg::FilterFavorites => self.favorites = !self.favorites,
+            Msg::SwitchProfile(nick) => {
+                if self.data.profiles.contains(&nick) {
+                    let mut next = self.data.clone();
+                    next.nick = nick;
+                    self.persist(next)?
+                }
             }
             Msg::Search(v) => self.query = v,
             Msg::Layout(v) => {
-                self.compact = v;
-                self.save();
+                let mut next = self.data.clone();
+                next.compact = v;
+                self.persist(next)?
             }
-            Msg::Root(v) => self.root = v,
-            Msg::Java(v) => self.java = v,
-            Msg::Nick(v) => self.nick = v,
-            Msg::Name(v) => self.name = v,
-            Msg::Version(v) => self.version = v,
-            Msg::Create if self.can_create() => {
-                self.items.push(Instance {
-                    name: self.name.trim().into(),
-                    version: self.version.clone(),
-                    mods: vec![],
-                    demo: false,
-                });
-                self.name.clear();
-                self.version.clear();
-                self.selected = self.items.len() - 1;
-                self.save();
-                self.go(Page::Library)
-            }
-            Msg::Play if !self.busy && self.items.get(self.selected).is_some_and(|i| !i.demo) => {
-                if !Path::new(&self.root).is_absolute()
-                    || self.java.is_empty()
-                    || self.nick.is_empty()
-                {
-                    self.go(Page::Settings);
-                    return Task::none();
+            Msg::Play => return Ok(self.play()),
+            Msg::Cancel if !self.running => {
+                if let Some(cancel) = &self.job {
+                    cancel.request();
+                    self.status = "Отмена…".into()
                 }
-                let (id, root, java, nick) = (
-                    self.items[self.selected].version.clone(),
-                    self.root.clone(),
-                    self.java.clone(),
-                    self.nick.clone(),
-                );
-                self.status =
-                    format!("Проверка файлов и запуск Minecraft {id}. Ожидание завершения игры…");
-                self.busy = true;
-                self.go(Page::Activity);
-                let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
-                std::thread::spawn(move || {
-                    let result = lolymc_runtime::launch::launch_with_progress(
-                        "play",
-                        &id,
-                        &root,
-                        &java,
-                        &nick,
-                        |event| {
-                            let _ = sender.unbounded_send(Msg::Progress(event));
-                        },
-                    );
-                    let _ = sender.unbounded_send(Msg::Finished(result.map_err(|e| e.to_string())));
-                });
-                return Task::run(receiver, std::convert::identity);
             }
+            Msg::Cancel => {}
             Msg::Progress(Progress::Assets(done, total)) => {
                 self.status = format!("Проверка ресурсов   {done} / {total}");
                 self.progress = Some(done as f32 / total.max(1) as f32);
             }
             Msg::Progress(Progress::Running) => {
+                self.running = true;
                 self.progress = None;
-                self.status = "Процесс Java запущен. Ожидание завершения игры…".into()
+                self.status = "Игра запущена".into()
+            }
+            Msg::Progress(Progress::Log(line)) => {
+                if self.logs.len() >= 500 {
+                    self.logs.pop_front();
+                }
+                self.logs.push_back(line);
             }
             Msg::Finished(result) => {
                 self.progress = None;
-                self.busy = false;
+                self.running = false;
+                self.job = None;
                 self.status = match result {
                     Ok(()) => "Игра завершена".into(),
                     Err(e) => format!("Ошибка запуска — {e}"),
                 };
             }
-            _ => {}
         }
-        Task::none()
+        Ok(Task::none())
     }
     fn view(&self) -> Element<'_, Msg> {
         self.shell()
@@ -290,35 +359,36 @@ mod tests {
     #[test]
     fn progress_resets_on_failure() {
         let mut app = App::demo();
-        app.busy = true;
+        app.job = Some(Cancel::default());
         let _ = app.update(Msg::Progress(Progress::Assets(32, 64)));
         assert_eq!(app.progress, Some(0.5));
         let _ = app.update(Msg::Finished(Err("test".into())));
         assert_eq!(app.progress, None);
-        assert!(!app.busy);
+        assert!(app.job.is_none());
     }
     #[test]
     fn demo_cannot_launch() {
         let mut app = App::demo();
         let _ = app.update(Msg::Play);
-        assert!(!app.busy);
+        assert!(app.job.is_none());
     }
     #[test]
-    fn creation_is_local_and_rejects_duplicate_versions() {
+    fn create_rename_and_favorite_preserve_selection() {
         let mut app = App::demo();
         for msg in [
-            Msg::Name("Моя игра".into()),
-            Msg::Version("26.3".into()),
-            Msg::Create,
+            Msg::Go(Page::Create),
+            Msg::Edit(Change::Name("Моя игра".into())),
+            Msg::Edit(Change::Version("1.21.1".into())),
+            Msg::Submit,
+            Msg::Favorite,
+            Msg::Go(Page::Edit),
+            Msg::Edit(Change::Name("Другая".into())),
+            Msg::Submit,
         ] {
             let _ = app.update(msg);
         }
-        assert_eq!(app.items.len(), 5);
-        assert!(!app.items[app.selected].demo);
-        app.name = "Другая".into();
-        app.version = "26.3".into();
-        assert!(!app.can_create());
-        let _ = app.update(Msg::Play);
-        assert_eq!(app.page, Page::Settings);
+        assert_eq!(app.data.instances.len(), 5);
+        assert_eq!(app.current().unwrap().name, "Другая");
+        assert!(app.current().unwrap().favorite);
     }
 }

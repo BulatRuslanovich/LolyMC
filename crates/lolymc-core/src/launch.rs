@@ -32,9 +32,28 @@ pub fn offline_id(name: &str) -> Result<String, String> {
 
 pub fn safe_relative(path: &str) -> bool {
     path.split('/').all(|segment| {
-        !matches!(segment, "" | "." | "..")
+        let stem = segment
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .trim_end()
+            .to_ascii_uppercase();
+        let device = matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        ) || ["LPT", "COM"].iter().any(|prefix| {
+            stem.strip_prefix(prefix).is_some_and(|id| {
+                matches!(
+                    id,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+        });
+        !device
+            && !matches!(segment, "" | "." | "..")
             && !segment.ends_with(['.', ' '])
-            && !segment.contains(['\\', ':', '\0'])
+            && !segment.contains(['\\', ':', '*', '?', '"', '<', '>', '|'])
+            && !segment.chars().any(char::is_control)
     })
 }
 
@@ -64,15 +83,35 @@ pub struct Settings<'a> {
     pub name: &'a str,
     pub natives: &'a str,
 }
+#[derive(Default)]
+pub struct LaunchOptions<'a> {
+    pub instance: Option<&'a str>,
+    pub memory_mib: Option<u32>,
+    pub extra_jvm: &'a [String],
+    pub asset_index: Option<&'a str>,
+}
+
 impl Target {
     pub fn launch_plan(self, doc: &Value, s: Settings<'_>) -> Result<LaunchPlan, String> {
+        self.launch_for(doc, s, LaunchOptions::default())
+    }
+    pub fn launch_for(
+        self,
+        doc: &Value,
+        s: Settings<'_>,
+        opts: LaunchOptions<'_>,
+    ) -> Result<LaunchPlan, String> {
         let p = self.preview(doc)?;
         let id = doc["id"].as_str().ok_or("missing id")?;
-        let asset = doc["assetIndex"]["id"].as_str().ok_or("missing index")?;
+        let asset = opts
+            .asset_index
+            .or_else(|| doc["assetIndex"]["id"].as_str())
+            .ok_or("missing index")?;
+        let instance = opts.instance.unwrap_or(id);
         let root = s.root;
         let sep = if self == Target::WindowsX64 { ";" } else { ":" };
         if root.contains(sep)
-            || [id, asset]
+            || [id, asset, instance]
                 .iter()
                 .any(|k| k.contains('/') || !safe_relative(k))
             || p.classpath
@@ -82,7 +121,7 @@ impl Target {
         {
             return Err("invalid installation path or artifact name".into());
         }
-        let working_dir = format!("{root}/instances/{id}");
+        let working_dir = format!("{root}/instances/{instance}");
         let assets = format!("{root}/assets");
         let uuid = offline_id(s.name)?;
         let classpath: Vec<_> = p
@@ -116,7 +155,22 @@ impl Target {
             ("auth_xuid", "0"),
             ("user_properties", "{}"),
         ]);
-        let jvm = expand(p.jvm, &vars)?;
+        let mut jvm = Vec::new();
+        if let Some(mib) = opts.memory_mib {
+            crate::instances::validate_memory(mib)?;
+            jvm.push(format!("-Xmx{mib}M"));
+        }
+        for arg in opts.extra_jvm {
+            if !["-D", "-XX:", "-Xss", "-Xms"]
+                .iter()
+                .any(|prefix| arg.starts_with(prefix))
+                || arg.chars().any(char::is_control)
+            {
+                return Err("expected one -D, -XX:, -Xms or -Xss option per line".into());
+            }
+            jvm.push(arg.clone());
+        }
+        jvm.extend(expand(p.jvm, &vars)?);
         let game = expand(p.game, &vars)?;
         Ok(LaunchPlan {
             java: s.java.into(),
