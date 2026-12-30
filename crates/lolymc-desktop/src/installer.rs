@@ -4,6 +4,7 @@ use iced::{
     Task,
     futures::channel::mpsc::{self, UnboundedSender},
 };
+use lolymc_core::loader::{Kind, Loader, Release};
 use lolymc_runtime::{
     install::{self, Plan, Version},
     launch::{self, Cancel, Progress},
@@ -15,6 +16,7 @@ use std::{path::Path, sync::Arc};
 pub struct Destination {
     pub id: String,
     pub version: String,
+    pub loader: Option<Loader>,
     pub root: String,
     pub java: String,
 }
@@ -28,7 +30,10 @@ pub struct Installer {
     pub preview: Option<Arc<Plan>>,
     pub offset: usize,
     pub transfer: String,
-    pub installed: Vec<(String, String)>,
+    pub installed: Vec<(String, String, Option<Loader>)>,
+    pub loader_choices: Option<(Kind, String, Vec<Release>)>,
+    pub loader_busy: bool,
+    pub prereleases: bool,
     pub complete: bool,
 }
 
@@ -40,6 +45,9 @@ pub enum Action {
         result: Result<Vec<Version>, String>,
     },
     Snapshots(bool),
+    LoaderList,
+    Loaders(Kind, String, Result<Vec<Release>, String>),
+    Prereleases(bool),
     Prepare,
     Review(Result<Arc<Plan>, String>),
     Files(usize),
@@ -72,6 +80,7 @@ impl App {
         Destination {
             id: item.id.clone(),
             version: item.version.clone(),
+            loader: item.loader.clone(),
             root: settings.root,
             java: settings.java,
         }
@@ -82,10 +91,9 @@ impl App {
     }
     pub fn installed(&self, it: &Entry) -> bool {
         let dest = self.destination(it);
-        self.installer
-            .installed
-            .iter()
-            .any(|(root, id)| *root == dest.root && *id == dest.version)
+        self.installer.installed.iter().any(|(root, id, loader)| {
+            *root == dest.root && *id == dest.version && *loader == dest.loader
+        })
     }
     pub fn scan_pins(&mut self) {
         if self.demo {
@@ -95,10 +103,15 @@ impl App {
         let mut seen = std::collections::HashSet::new();
         for entry in &self.data.instances {
             let dest = self.destination(entry);
-            if seen.insert((dest.root.clone(), dest.version.clone()))
+            if seen.insert((dest.root.clone(), dest.version.clone(), dest.loader.clone()))
                 && install::is_installed(Path::new(&dest.root), &dest.version)
+                && dest.loader.as_ref().is_none_or(|l| {
+                    lolymc_runtime::loader::installed(Path::new(&dest.root), &dest.version, l)
+                })
             {
-                self.installer.installed.push((dest.root, dest.version));
+                self.installer
+                    .installed
+                    .push((dest.root, dest.version, dest.loader));
             }
         }
     }
@@ -173,6 +186,49 @@ impl App {
                 }
             }
             Action::Snapshots(show) => self.installer.snapshots = show,
+            Action::Prereleases(show) => self.installer.prereleases = show,
+            Action::LoaderList => {
+                let Some(kind) = self.form.kind else {
+                    return Task::none();
+                };
+                if self.demo || self.installer.loader_busy {
+                    return Task::none();
+                }
+                let game = self.form.version.clone();
+                if !lolymc_core::loader::valid_token(&game) {
+                    self.storage_error = "Сначала укажите версию Minecraft".into();
+                    return Task::none();
+                }
+                self.installer.loader_busy = true;
+                return thread(move |send| {
+                    let result =
+                        lolymc_runtime::loader::list(kind, &game).map_err(|e| e.to_string());
+                    let _ = send.unbounded_send(Msg::Install(Action::Loaders(kind, game, result)));
+                });
+            }
+            Action::Loaders(kind, game, result) => {
+                self.installer.loader_busy = false;
+                if self.page != Page::Create
+                    || self.form.kind != Some(kind)
+                    || self.form.version != game
+                {
+                    return Task::none();
+                }
+                match result {
+                    Ok(versions) => {
+                        if self.form.loader_version.is_empty()
+                            && let Some(v) = versions.iter().find(|r| r.stable)
+                        {
+                            self.form.loader_version = v.version.clone()
+                        }
+                        self.installer.loader_choices = Some((kind, game, versions))
+                    }
+                    Err(e) => {
+                        self.storage_error =
+                            format!("Список {kind} для Minecraft {game} недоступен. {e}")
+                    }
+                }
+            }
             Action::Prepare if self.job.is_none() && !self.demo && self.store.is_some() => {
                 let Some(item) = self.current().cloned() else {
                     return Task::none();
@@ -180,10 +236,11 @@ impl App {
                 let options = item.settings(&self.data.defaults());
                 let cancel = self.start_job(&item, "Проверка установки…".into());
                 return thread(move |send| {
-                    let result = install::prepare(
+                    let result = install::prepare_for(
                         Path::new(&options.root),
                         &item.version,
                         &options.java,
+                        item.loader.as_ref(),
                         &cancel,
                         |event| {
                             let _ = send.unbounded_send(Msg::Progress(event));

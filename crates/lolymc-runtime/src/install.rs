@@ -11,6 +11,7 @@ use lolymc_core::{
     Entry, Index,
     install::{Artifact, Checksum, VERSION_INDEX, asset_index, vanilla_files},
     instances::valid_id,
+    loader::{Loader, Profile},
 };
 use reqwest::blocking::Client;
 use serde_json::Value;
@@ -134,6 +135,7 @@ pub struct Plan {
     entry: Entry,
     files: Vec<Artifact>,
     runtime: Option<Runtime>,
+    loader: Option<(Loader, Profile)>,
     pub java_major: u64,
     pub existing_java: Option<PathBuf>,
 }
@@ -149,6 +151,9 @@ impl Plan {
     }
     pub fn files(&self) -> &[Artifact] {
         &self.files
+    }
+    pub fn loader(&self) -> Option<&Loader> {
+        self.loader.as_ref().map(|(loader, _)| loader)
     }
     pub fn needs_java(&self) -> bool {
         self.runtime.is_some()
@@ -177,6 +182,9 @@ impl Plan {
         let pin = local_path(root, &format!("metadata/mojang/{}", pin(self.id())?))?;
         fs::create_dir_all(pin.parent().ok_or("invalid pin path")?)?;
         atomic_write(&pin, &serde_json::to_vec_pretty(&self.entry)?)?;
+        if let Some((loader, profile)) = &self.loader {
+            crate::loader::write(root, self.id(), loader, profile)?;
+        }
         Ok(())
     }
 }
@@ -185,6 +193,16 @@ pub fn prepare(
     root: &Path,
     id: &str,
     choice: &str,
+    cancel: &Cancel,
+    progress: impl FnMut(Progress),
+) -> Result<Plan> {
+    prepare_for(root, id, choice, None, cancel, progress)
+}
+pub fn prepare_for(
+    root: &Path,
+    id: &str,
+    choice: &str,
+    loader: Option<&Loader>,
     cancel: &Cancel,
     mut progress: impl FnMut(Progress),
 ) -> Result<Plan> {
@@ -211,7 +229,7 @@ pub fn prepare(
     let major = target.preview(&doc)?.java_major;
     let index = asset_index(&doc)?;
     let data = json_file(&root, &index, &client, cancel)?;
-    let artifacts = vanilla_files(&doc, target, &data)?;
+    let mut artifacts = vanilla_files(&doc, target, &data)?;
     if artifacts.iter().any(|f| {
         !f.url.starts_with("https://libraries.minecraft.net/")
             && !f.url.starts_with("https://piston-data.mojang.com/")
@@ -221,6 +239,13 @@ pub fn prepare(
     }) {
         return Err("unexpected Vanilla source".into());
     }
+    let loader = if let Some(component) = loader {
+        let profile = crate::loader::prepare(&root, &client, id, component, cancel, &mut progress)?;
+        artifacts.extend(profile.artifacts(id, component)?);
+        Some((component.clone(), profile))
+    } else {
+        None
+    };
     let mut files = downloads::missing(&root, artifacts, cancel, |done, total| {
         progress(Progress::Assets(done, total))
     })?;
@@ -249,6 +274,7 @@ pub fn prepare(
         entry,
         files,
         runtime,
+        loader,
         java_major: major,
         existing_java,
     })
@@ -292,6 +318,7 @@ mod tests {
             entry: serde_json::from_value(first).unwrap(),
             files: vec![],
             runtime: None,
+            loader: None,
             java_major: 21,
             existing_java: None,
         };

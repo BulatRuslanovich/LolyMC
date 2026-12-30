@@ -61,4 +61,5 @@ pub fn assess(doc: &Value) -> Assessment {
 pub mod install;
 pub mod instances;
 pub mod launch;
+pub mod loader;
 pub mod minecraft;

@@ -164,6 +164,21 @@ pub fn resolve(root: &Path, choice: &str, major: u64) -> Result<PathBuf> {
     Ok(path)
 }
 
+// Log4j implementations can interpret a Windows drive letter as a URI scheme.
+// A file URL keeps spaces, Cyrillic characters and literal '#' unambiguous.
+pub fn log_config_uri(args: &mut [String]) -> Result<()> {
+    const KEY: &str = "-Dlog4j.configurationFile=";
+    if let Some(value) = args.iter_mut().rev().find(|s| s.starts_with(KEY)) {
+        let path = Path::new(&value[KEY.len()..]);
+        if path.is_absolute() {
+            let uri =
+                Url::from_file_path(path).map_err(|_| "invalid logging configuration path")?;
+            *value = format!("{KEY}{uri}");
+        }
+    }
+    Ok(())
+}
+
 // A pathing JAR also works with Java 8. Manifest lines are ASCII percent-encoded URLs
 // folded at 70 bytes, below the JAR specification's line limit including CRLF.
 fn classpath_manifest(paths: &[String]) -> Result<Vec<u8>> {
@@ -218,6 +233,16 @@ pub fn shorten_classpath(plan: &mut LaunchPlan, dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn config_uri_round_trips_special_characters() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("Мир #1/log.xml");
+        let mut args = vec![format!("-Dlog4j.configurationFile={}", path.display())];
+        log_config_uri(&mut args).unwrap();
+        let (_, uri) = args[0].split_once('=').unwrap();
+        assert!(uri.is_ascii());
+        assert_eq!(Url::parse(uri).unwrap().to_file_path().unwrap(), path);
+    }
     #[test]
     fn understands_java_8_and_modern_java() {
         for (ver, major) in [("1.8", 8), ("17", 17), ("25", 25)] {

@@ -9,6 +9,12 @@ use iced::{
         text_input,
     },
 };
+use lolymc_core::loader::{Kind, Loader};
+fn loader_label(value: Option<&Loader>) -> String {
+    value
+        .map(ToString::to_string)
+        .unwrap_or_else(|| "Vanilla".into())
+}
 const INK: Color = color!(0xf5f3fc);
 const MUTED: Color = color!(0xb2afc5);
 const LILAC: Color = color!(0xc2a5ff);
@@ -180,7 +186,8 @@ impl App {
             top = top
                 .push(bold("Minecraft Java Edition", 21))
                 .push(text(format!(
-                    "Vanilla {}    ·    {} файлов    ·    {}",
+                    "{}    ·    Minecraft {}    ·    {} файлов    ·    {}",
+                    loader_label(plan.loader()),
                     plan.id(),
                     count,
                     size(plan.bytes())
@@ -365,6 +372,70 @@ impl App {
                             .on_toggle(|v| Msg::Install(Action::Snapshots(v))),
                     );
                 }
+                let choose = |kind| Msg::Edit(Change::Loader(kind));
+                form = form.push(text("Загрузчик")).push(
+                    row![
+                        action("Vanilla", choose(None), f.kind.is_none()),
+                        action(
+                            "Fabric",
+                            choose(Some(Kind::Fabric)),
+                            f.kind == Some(Kind::Fabric)
+                        ),
+                        action(
+                            "Quilt",
+                            choose(Some(Kind::Quilt)),
+                            f.kind == Some(Kind::Quilt)
+                        )
+                    ]
+                    .spacing(8),
+                );
+                if let Some(kind) = f.kind {
+                    let mut loader = row![input(
+                        "Точная версия загрузчика",
+                        &f.loader_version,
+                        Change::LoaderVersion
+                    )]
+                    .spacing(10)
+                    .align_y(Alignment::Center);
+                    let choices = self
+                        .installer
+                        .loader_choices
+                        .as_ref()
+                        .filter(|(k, game, _)| *k == kind && *game == f.version);
+                    if let Some((_, _, versions)) = choices {
+                        let list = versions
+                            .iter()
+                            .filter(|r| r.stable || self.installer.prereleases)
+                            .map(|r| r.version.clone())
+                            .collect::<Vec<_>>();
+                        loader = loader.push(
+                            pick_list(list, None::<String>, |v| {
+                                Msg::Edit(Change::LoaderVersion(v))
+                            })
+                            .placeholder("Из списка")
+                            .padding(11),
+                        );
+                    }
+                    if !self.demo {
+                        loader = if self.installer.loader_busy {
+                            loader.push(note("Загрузка…"))
+                        } else {
+                            loader.push(action(
+                                "Подобрать версию",
+                                Msg::Install(Action::LoaderList),
+                                false,
+                            ))
+                        }
+                    }
+                    form = form.push(loader);
+                    if choices.is_some() {
+                        form = form.push(
+                            iced::widget::checkbox(self.installer.prereleases)
+                                .label("Показать тестовые версии загрузчика")
+                                .on_toggle(|v| Msg::Install(Action::Prereleases(v))),
+                        );
+                    }
+                }
             }
             form = form.push(input("Группа (необязательно)", &f.group, Change::Group));
         }
@@ -434,7 +505,7 @@ impl App {
                 bold("Добавьте первую сборку", 24),
                 note("Выберите версию Minecraft, проверьте размер загрузки и установите игру."),
                 row![
-                    action("Добавить Vanilla", Msg::Go(Page::Create), true),
+                    action("Создать сборку", Msg::Go(Page::Create), true),
                     action("Настройки запуска", Msg::Go(Page::Settings), false)
                 ]
                 .spacing(10)
@@ -459,9 +530,9 @@ impl App {
             container(
                 column![
                     text(if self.demo {
-                        "ДЕМО-СБОРКА"
+                        "ДЕМО-СБОРКА".to_string()
                     } else {
-                        "VANILLA"
+                        loader_label(item.loader.as_ref()).to_uppercase()
                     })
                     .size(13)
                     .color(LILAC),
@@ -517,7 +588,10 @@ impl App {
                 (!self.favorites || i.favorite)
                     && (i.name.to_lowercase().contains(&search)
                         || i.version.to_lowercase().contains(&search)
-                        || i.group.to_lowercase().contains(&search))
+                        || i.group.to_lowercase().contains(&search)
+                        || loader_label(i.loader.as_ref())
+                            .to_lowercase()
+                            .contains(&search))
             })
             .collect();
         if found.is_empty() {
@@ -538,7 +612,11 @@ impl App {
                     } else if !it.group.is_empty() {
                         it.group.as_str()
                     } else {
-                        "Vanilla"
+                        match it.loader.as_ref().map(|l| l.kind) {
+                            Some(Kind::Fabric) => "Fabric",
+                            Some(Kind::Quilt) => "Quilt",
+                            None => "Vanilla",
+                        }
                     }
                 ))
                 .size(14)
@@ -612,7 +690,11 @@ impl App {
             .spacing(10),
             scene(selected, 168),
             bold(&it.name, 30),
-            text(format!("Minecraft  {}", it.version))
+            text(format!(
+                "Minecraft  {}    /    {}",
+                it.version,
+                loader_label(it.loader.as_ref())
+            ))
         ]
         .spacing(16);
         if self.demo {

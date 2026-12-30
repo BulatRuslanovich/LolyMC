@@ -1,6 +1,7 @@
 use lolymc_core::{
     instances::{Entry, valid_id, validate_memory},
     launch::offline_id,
+    loader::{Kind, Loader},
 };
 use lolymc_runtime::{
     Result,
@@ -12,6 +13,8 @@ use std::path::Path;
 pub enum Change {
     Name(String),
     Version(String),
+    Loader(Option<Kind>),
+    LoaderVersion(String),
     Group(String),
     Root(String),
     Java(String),
@@ -25,6 +28,8 @@ pub enum Change {
 pub struct Form {
     pub name: String,
     pub version: String,
+    pub kind: Option<Kind>,
+    pub loader_version: String,
     pub group: String,
     pub root: String,
     pub java: String,
@@ -50,7 +55,19 @@ impl Form {
     pub fn edit(&mut self, change: Change) {
         match change {
             Change::Name(v) => self.name = v,
-            Change::Version(v) => self.version = v.trim().to_owned(),
+            Change::Version(v) => {
+                if self.version != v.trim() {
+                    self.loader_version.clear()
+                }
+                self.version = v.trim().to_owned();
+            }
+            Change::Loader(kind) => {
+                if self.kind != kind {
+                    self.loader_version.clear()
+                }
+                self.kind = kind;
+            }
+            Change::LoaderVersion(v) => self.loader_version = v.trim().to_string(),
             Change::Group(v) => self.group = v,
             Change::Root(v) => self.root = v,
             Change::Java(v) => self.java = v,
@@ -65,6 +82,12 @@ impl Form {
         Self {
             name: item.name.clone(),
             version: item.version.clone(),
+            kind: item.loader.as_ref().map(|l| l.kind),
+            loader_version: item
+                .loader
+                .as_ref()
+                .map(|l| l.version.clone())
+                .unwrap_or_default(),
             group: item.group.clone(),
             root: item.root.clone(),
             java: item.overrides.java.clone(),
@@ -112,6 +135,12 @@ impl Form {
         item.name = self.name.trim().into();
         item.group = self.group.trim().into();
         if existing.is_none() {
+            if let Some(kind) = self.kind {
+                item.loader = Some(
+                    Loader::new(kind, &self.loader_version)
+                        .map_err(|_| format!("Выберите точную версию {kind}"))?,
+                );
+            }
             if !self.root.trim().is_empty() {
                 validate_root(self.root.trim())?;
             }
@@ -195,5 +224,29 @@ mod tests {
             first,
             Form::from_instance(&first).instance(Some(&first)).unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod loader_tests {
+    use super::*;
+    #[test]
+    fn loader_version_is_pinned_and_invalidated_on_game_change() {
+        let mut f = Form {
+            name: "Test".into(),
+            version: "1.21.1".into(),
+            ..Form::default()
+        };
+        f.edit(Change::Loader(Some(Kind::Fabric)));
+        assert!(f.instance(None).is_err());
+        f.edit(Change::LoaderVersion("0.20.1".into()));
+        let item = f.instance(None).unwrap();
+        assert_eq!(item.loader.as_ref().unwrap().version, "0.20.1");
+        assert_eq!(
+            Form::from_instance(&item).instance(Some(&item)).unwrap(),
+            item
+        );
+        f.edit(Change::Version("1.20.1".into()));
+        assert!(f.instance(None).is_err());
     }
 }

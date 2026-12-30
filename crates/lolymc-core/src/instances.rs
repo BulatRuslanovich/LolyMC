@@ -33,6 +33,8 @@ pub struct Entry {
     pub name: String,
     pub version: String,
     #[serde(default)]
+    pub loader: Option<crate::loader::Loader>,
+    #[serde(default)]
     pub root: String,
     #[serde(default)]
     pub favorite: bool,
@@ -48,6 +50,7 @@ impl Entry {
             id,
             name,
             version,
+            loader: None,
             root: String::new(),
             favorite: false,
             group: String::new(),
@@ -58,6 +61,9 @@ impl Entry {
     pub fn validate(&self) -> Result<(), &'static str> {
         if !valid_id(&self.id) || !valid_id(&self.version) {
             return Err("invalid instance ID or version");
+        }
+        if let Some(loader) = &self.loader {
+            loader.validate(&self.version)?;
         }
         if self.name.trim().is_empty()
             || self.name.chars().count() > 80

@@ -1,6 +1,6 @@
 # LolyMC
 
-Открытый проект нативного лаунчера Minecraft Java Edition для Windows и Linux. Рабочий прототип на Rust и Iced. Лаунчер устанавливает Vanilla, подбирает Java x64 и запускает игру с локальным профилем. Работающие экземпляры можно открывать без сети.
+Открытый проект нативного лаунчера Minecraft Java Edition для Windows и Linux. Рабочий прототип на Rust и Iced. Лаунчер устанавливает Vanilla, Fabric и Quilt, подбирает Java x64 и запускает игру с локальным профилем. Работающие экземпляры можно открывать без сети.
 
 **Неофициальный проект Minecraft. Mojang и Microsoft не участвуют в разработке и не одобряли этот продукт.**
 
@@ -36,6 +36,18 @@ cargo run --locked --bin install -- 1.21.1 ./games
 cargo run --locked --bin install -- 1.21.1 ./games --apply --limit 0
 cargo run --locked --bin launch -- check 1.21.1 ./games auto Steve
 ~~~
+
+## Fabric и Quilt
+
+В окне создания выберите версию Minecraft и загрузчик. Нажмите «Подобрать версию» для запроса к [Fabric Meta](https://meta.fabricmc.net/) или [Quilt Meta](https://meta.quiltmc.org/). Стабильные версии идут первыми. Поддерживается ручной ввод точного номера. Библиотеки загрузчика проверяются по данным профиля или контрольным суммам Maven и хранятся отдельно от Vanilla. Копия разрешённого профиля в `metadata/loaders` позволяет повторно запускать игру без сети. Обновление каталога не меняет выбранную версию.
+
+~~~sh
+cargo run --locked --bin install -- --list-loaders fabric 1.21.1
+cargo run --locked --bin install -- 1.21.1 ./games --loader fabric:0.20.1 --apply
+cargo run --locked --bin launch -- play 1.21.1 ./games auto Steve --loader fabric:0.20.1
+~~~
+
+Для Quilt замените `fabric:0.20.1` на `quilt:0.30.2`. Вариант CLI запускает каждую пару в собственной папке вида `instances/1.21.1-fabric-0.20.1`. При использовании интерфейса каждая сборка, даже с теми же версиями, получает собственный идентификатор. Моды из папки `mods` выполняются при запуске игры. Используйте файлы, источникам которых доверяете.
 
 ## Проверка метаданных
 

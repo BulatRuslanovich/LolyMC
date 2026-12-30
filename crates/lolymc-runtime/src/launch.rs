@@ -51,7 +51,22 @@ pub fn target() -> Result<Target> {
 }
 
 pub fn launch(mode: &str, id: &str, root: &str, java: &str, name: &str) -> Result<()> {
-    let entry = Entry::new(id.into(), id.into(), id.into());
+    launch_with_loader(mode, id, root, java, name, None)
+}
+pub fn launch_with_loader(
+    mode: &str,
+    id: &str,
+    root: &str,
+    java: &str,
+    name: &str,
+    loader: Option<lolymc_core::loader::Loader>,
+) -> Result<()> {
+    let instance = loader
+        .as_ref()
+        .map(|l| format!("{id}-{}-{}", l.kind.id(), l.version))
+        .unwrap_or_else(|| id.to_owned());
+    let mut entry = Entry::new(instance, id.into(), id.into());
+    entry.loader = loader;
     let settings = LaunchSettings {
         root: root.into(),
         java: java.into(),
@@ -121,10 +136,20 @@ pub fn launch_from(
             asset_index: Some(&index_name),
         },
     )?;
-    let errors =
+    let mut errors =
         crate::vanilla::verify_installation(&root, target, &doc, cancel, |done, total| {
             progress(Progress::Assets(done, total))
         })?;
+    if let Some(loader) = &entry.loader {
+        let profile = crate::loader::read(&root, id, loader)?;
+        let artifacts = profile.artifacts(id, loader)?;
+        let missing = crate::downloads::missing(&root, artifacts, cancel, |done, total| {
+            progress(Progress::Assets(done, total))
+        })?;
+        errors.extend(missing.into_iter().map(|a| a.path));
+        profile.configure(id, loader, target, &path_string(&root)?, &mut plan)?;
+        progress(Progress::Log(format!("{loader}, {}", plan.main_class)));
+    }
     if !errors.is_empty() {
         for line in errors.iter().take(50) {
             progress(Progress::Log(line.clone()))
@@ -152,6 +177,7 @@ pub fn launch_from(
         cancel.check()?;
         unpack(&root.join("libraries").join(rel), native.path())?;
     }
+    java::log_config_uri(&mut plan.jvm)?;
     java::shorten_classpath(&mut plan, native.path())?;
     cancel.check()?;
     let mut child = command
