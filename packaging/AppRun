@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+# AppImages may run from a read-only mount or a temporary extraction.
+# Never put instances or settings next to a transient executable.
+for arg in "$@"; do
+    if [ "$arg" = "--portable" ]; then
+        echo "Use XDG_CONFIG_HOME and XDG_DATA_HOME for a portable AppImage." >&2
+        exit 64
+    fi
+done
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec "$here/usr/bin/lolymc-desktop" "$@"

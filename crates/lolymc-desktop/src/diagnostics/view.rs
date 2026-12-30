@@ -3,7 +3,6 @@ use crate::{
     App, Msg, Page,
     ui::{INK, LILAC, MUTED, PANEL, action, bold, note},
 };
-use chrono::{DateTime, Local};
 use iced::{
     Alignment, Color, Element, Fill, Font, border, color,
     widget::{column, container, pick_list, row, scrollable, space, text, text_input},
@@ -112,16 +111,7 @@ fn diagnosis(doc: &Document) -> Option<Element<'_, Msg>> {
 
 fn location(doc: &Document) -> Option<Element<'_, Msg>> {
     let path = doc.path.as_ref()?;
-    let date = doc
-        .modified
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|duration| DateTime::from_timestamp(duration.as_secs().try_into().ok()?, 0))
-        .map(|date| {
-            date.with_timezone(&Local)
-                .format("%d.%m.%Y %H:%M   ·   ")
-                .to_string()
-        })
-        .unwrap_or_default();
+    let date = crate::dates::log_prefix(doc.modified);
     Some(
         text(format!("{date}{}", path.display()))
             .size(13)

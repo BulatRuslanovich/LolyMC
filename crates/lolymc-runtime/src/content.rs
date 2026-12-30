@@ -62,6 +62,7 @@ pub struct Change {
 }
 
 mod archive;
+pub(crate) use archive::has_shaders;
 mod transaction;
 use crate::{
     downloads::{is_link, local_path, matches_file, sha256},

@@ -870,6 +870,7 @@ impl App {
                 .size(15)
                 .id("library-search")
                 .on_input(Msg::Search)
+                .on_submit(Msg::OpenFirst)
                 .padding(0)
                 .style(|theme, status| text_input::Style {
                     background: Color::TRANSPARENT.into(),
@@ -1103,8 +1104,8 @@ impl App {
                     "Демонстрационные данные. Для игры откройте обычный режим.",
                 ))
                 .push(
-                    text_input("Найти мод", &self.query)
-                        .on_input(Msg::Search)
+                    text_input("Найти мод", &self.mod_query)
+                        .on_input(Msg::SearchMods)
                         .padding(12),
                 );
             let mods: &[&str] = match it.id.as_str() {
@@ -1116,7 +1117,7 @@ impl App {
             };
             let mut count = 0;
             for name in mods {
-                if name.to_lowercase().contains(&self.query.to_lowercase()) {
+                if name.to_lowercase().contains(&self.mod_query.to_lowercase()) {
                     col = col.push(text(*name));
                     count += 1
                 }

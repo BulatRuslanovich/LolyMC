@@ -44,7 +44,10 @@ pub struct Build {
 
 fn member(source: &Path, name: &str, max: u64) -> Result<Vec<u8>> {
     let mut zip = zip::ZipArchive::new(File::open(source)?)?;
-    let item = zip.by_name(name)?;
+    let item = zip.by_name_with_options(
+        name,
+        zip::read::ZipReadOptions::default().enforce_header_consistency(true),
+    )?;
     if item.size() > max || !item.is_file() || item.is_symlink() {
         return Err(format!("invalid installer member {name}").into());
     }

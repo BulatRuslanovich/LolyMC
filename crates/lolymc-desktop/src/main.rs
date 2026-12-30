@@ -3,6 +3,7 @@
 mod art;
 mod brand;
 mod content;
+mod dates;
 mod diagnostics;
 mod forms;
 mod icons;
@@ -69,6 +70,8 @@ enum Msg {
     Go(Page),
     Select(usize),
     Search(String),
+    SearchMods(String),
+    OpenFirst,
     Find,
     Resize(f32),
     LibraryPage(usize),
@@ -121,6 +124,7 @@ struct App {
     data: Library,
     form: Form,
     query: String,
+    mod_query: String,
     offset: usize,
     width: f32,
     favorites: bool,
@@ -182,6 +186,7 @@ impl App {
             page: Page::Library,
             form: Form::default(),
             query: String::new(),
+            mod_query: String::new(),
             offset: 0,
             width: 1160.,
             favorites: false,
@@ -268,14 +273,10 @@ impl App {
             Page::Details if self.current().is_none() => return,
             _ => {}
         }
-        if page == Page::Library && self.page != Page::Details
-            || page == Page::Details
-            || self.page == Page::Library
-        {
-            self.offset = 0;
+        if page != Page::Details {
+            self.mod_query.clear();
         }
         self.page = page;
-        self.query.clear();
     }
     fn store_item(&mut self, item: Entry) -> RuntimeResult<()> {
         let mut next = self.data.clone();
@@ -320,7 +321,11 @@ impl App {
                 };
                 let item = self.form.instance(existing)?;
                 self.store_item(item)?;
-                self.favorites = false;
+                if self.page == Page::Create {
+                    self.query.clear();
+                    self.offset = 0;
+                    self.favorites = false;
+                }
                 self.go(Page::Details);
             }
             _ => {}
@@ -429,6 +434,11 @@ impl App {
             Msg::Modrinth(action) => return Ok(self.modrinth_action(action)),
             Msg::Packs(action) => return Ok(self.packs_action(action)),
             Msg::Back if self.visuals.discard() => {}
+            Msg::Back if self.page == Page::Library && !self.query.is_empty() => {
+                self.offset = 0;
+                self.query.clear();
+                return Ok(self.refresh_visuals());
+            }
             Msg::Back => match self.page {
                 Page::Welcome | Page::Library => {}
                 Page::Edit | Page::Worlds | Page::Content | Page::Diagnostics => {
@@ -554,10 +564,21 @@ impl App {
             }
             Msg::SwitchProfile(nick) => {
                 if self.data.profiles.contains(&nick) {
+                    lolymc_core::launch::offline_id(&nick)
+                        .map_err(|_| "Проверьте ник игрока. Допустимы 1–16 латинских букв, цифр или знаков подчёркивания.")?;
                     let mut next = self.data.clone();
                     next.nick = nick;
                     self.persist(next)?;
+                    self.visuals.discard();
                     return Ok(self.refresh_visuals());
+                }
+            }
+            Msg::SearchMods(v) => self.mod_query = v,
+            Msg::OpenFirst => {
+                if self.page == Page::Library
+                    && let Some(&first) = self.visible_entries().0.first()
+                {
+                    return self.handle(Msg::Select(first));
                 }
             }
             Msg::Search(v) => {

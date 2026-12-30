@@ -489,3 +489,6 @@ impl App {
         list.into()
     }
 }
+
+#[cfg(test)]
+mod tests;

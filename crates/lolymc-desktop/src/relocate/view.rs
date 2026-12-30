@@ -5,7 +5,6 @@ use crate::{
     installer::size,
     ui::{LILAC, MUTED, PANEL, action, bold, note},
 };
-use chrono::{DateTime, Local};
 use iced::{
     Alignment, Element, Fill, border, color,
     widget::{column, container, progress_bar, row, space, text},
@@ -24,19 +23,6 @@ fn card<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
 
 fn control(label: &str, message: Action, accent: bool) -> Element<'_, Msg> {
     action(label, Msg::Relocate(message), accent).into()
-}
-
-fn date(seconds: u64) -> String {
-    i64::try_from(seconds)
-        .ok()
-        .and_then(|v| DateTime::from_timestamp(v, 0))
-        .map(|stamp| {
-            stamp
-                .with_timezone(&Local)
-                .format("%d.%m.%Y в %H:%M")
-                .to_string()
-        })
-        .unwrap_or_else(|| "Дата неизвестна".into())
 }
 
 fn metric(label: &str, value: String) -> Element<'_, Msg> {
@@ -108,7 +94,7 @@ impl State {
                         "Minecraft {}    ·    Миров {}    ·    {}",
                         item.version,
                         ticket.save_count(),
-                        date(ticket.timestamp())
+                        crate::dates::trash(ticket.timestamp())
                     ))
                     .size(14)
                     .color(MUTED),
@@ -150,7 +136,7 @@ impl State {
         .spacing(14);
         if let Some(time) = preview.discarded_at() {
             info = info.push(
-                text(format!("В корзине с {}", date(time)))
+                text(format!("В корзине с {}", crate::dates::trash(time)))
                     .size(14)
                     .color(MUTED),
             );

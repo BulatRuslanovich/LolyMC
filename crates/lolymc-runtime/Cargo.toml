@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "lolymc-runtime"
 version = "0.0.1-dev"
 edition = "2024"
@@ -10,7 +11,7 @@ serde_json.workspace = true
 sha1.workspace = true
 md-5 = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
-zip = { version = "6", default-features = false, features = ["deflate"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 tempfile = "3"
 toml = "0.9"
 directories = "6"
@@ -25,3 +26,7 @@ open = "5"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
+
+[[example]]
+name = "package"
+path = "../../packaging/package.rs"

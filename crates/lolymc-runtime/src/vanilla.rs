@@ -160,14 +160,15 @@ pub fn verify_installation(
 
 pub fn unpack(archive: &Path, dest: &Path) -> Result<()> {
     let mut zip = zip::ZipArchive::new(File::open(archive)?)?;
+    zip.validate_header_consistency()?;
     let mut limit = 128u64 * 1024 * 1024;
     for n in 0..zip.len() {
         let entry = zip.by_index(n)?;
-        if entry.is_dir() || entry.name().starts_with("META-INF/") {
+        let name = entry.name()?;
+        if entry.is_dir() || name.starts_with("META-INF/") {
             continue;
         }
-        let name = entry.name();
-        if !safe_relative(name) || entry.is_symlink() {
+        if !safe_relative(&name) || entry.is_symlink() {
             return Err("invalid native library path".into());
         }
         if ![".dll", ".so", ".dylib"]
@@ -176,7 +177,7 @@ pub fn unpack(archive: &Path, dest: &Path) -> Result<()> {
         {
             continue;
         }
-        let path = dest.join(name);
+        let path = dest.join(name.as_ref());
         std::fs::create_dir_all(path.parent().ok_or("missing parent")?)?;
         let mut file = File::create_new(path)?;
         let size = io::copy(&mut entry.take(limit + 1), &mut file)?;

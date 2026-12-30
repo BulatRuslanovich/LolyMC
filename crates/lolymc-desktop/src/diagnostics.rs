@@ -114,9 +114,7 @@ impl State {
                 let request = self.sequence;
                 return Task::perform(
                     async move {
-                        let name = chrono::Local::now()
-                            .format("LolyMC-%Y%m%d-%H%M%S.txt")
-                            .to_string();
+                        let name = crate::dates::log_name();
                         rfd::AsyncFileDialog::new()
                             .set_title("Сохранить очищенный журнал в новый файл")
                             .add_filter("Текст", &["txt"])

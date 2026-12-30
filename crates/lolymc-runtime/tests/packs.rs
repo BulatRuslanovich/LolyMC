@@ -733,3 +733,25 @@ fn optional_manual_resource_and_shader_archives_have_distinct_destinations() {
         fs::read(&shader).unwrap()
     );
 }
+
+#[test]
+fn import_refuses_inconsistent_local_and_directory_names_before_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pack.zip");
+    let mut archive = zip(&[
+        ("manifest.json", &cf(vec![])),
+        ("overrides/config/settings.txt", b"custom"),
+    ]);
+    fs::write(&file, &archive).unwrap();
+    let cancel = Cancel::default();
+    Plan::inspect(&file, &cancel).unwrap();
+    let entry = b"overrides/config/settings.txt";
+    let at = archive
+        .windows(entry.len())
+        .position(|e| e == entry)
+        .unwrap();
+    archive[at + entry.len() - 1] = b'T';
+    fs::write(&file, &archive).unwrap();
+    assert!(Plan::inspect(&file, &cancel).is_err());
+    assert_eq!(dir.path().read_dir().unwrap().count(), 1);
+}

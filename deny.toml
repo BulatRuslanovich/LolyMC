@@ -1,0 +1,47 @@
+# Release targets and every workspace member, including tests and build scripts.
+[graph]
+targets = [
+    { triple = "x86_64-pc-windows-msvc" },
+    { triple = "x86_64-unknown-linux-gnu" },
+]
+
+[advisories]
+yanked = "deny"
+unsound = "all"
+unmaintained = "workspace"
+maximum-db-staleness = "P7D"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# The unpublished workspace members refer to one another by path.
+allow-wildcard-paths = true
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+include-dev = true
+include-build = true
+confidence-threshold = 0.95
+
+# Only the local, unpublished LolyMC packages await a project license.
+[licenses.private]
+ignore = true
+
+# directories -> dirs-sys -> option-ext. Keep MPL obligations explicit.
+[[licenses.exceptions]]
+crate = "option-ext@0.2.0"
+allow = ["MPL-2.0"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -21,7 +21,8 @@ fn member<R: Read + Seek>(
     name: &str,
     limit: u64,
 ) -> Result<Option<Vec<u8>>> {
-    let file = match jar.by_name(name) {
+    let options = zip::read::ZipReadOptions::default().enforce_header_consistency(true);
+    let file = match jar.by_name_with_options(name, options) {
         Ok(file) => file,
         Err(ZipError::FileNotFound) => return Ok(None),
         Err(e) => return Err(e.into()),
@@ -35,6 +36,15 @@ fn member<R: Read + Seek>(
         return Err(format!("Слишком большой файл {name}").into());
     }
     Ok(Some(data))
+}
+
+pub(crate) fn has_shaders<R: Read + Seek>(zip: &ZipArchive<R>) -> Result<bool> {
+    let mut found = false;
+    for name in zip.file_names() {
+        let name = name?;
+        found |= name.starts_with("shaders/") && !name.ends_with('/');
+    }
+    Ok(found)
 }
 
 pub(super) enum Detection {
@@ -54,9 +64,7 @@ pub(super) fn detect(path: &Path, name: &str) -> Result<Detection> {
         return Err("Недопустимое количество файлов архива".into());
     }
     let pack = zip.index_for_name("pack.mcmeta").is_some();
-    let shaders = zip
-        .file_names()
-        .any(|s| s.starts_with("shaders/") && !s.ends_with('/'));
+    let shaders = has_shaders(&zip)?;
     // The full index and every path will be validated by the pack importer.
     // A generic manifest.json alongside pack.mcmeta need not be a modpack.
     if zip.index_for_name(crate::packs::MR).is_some()
@@ -181,10 +189,7 @@ pub(super) fn inspect(
             }
         }
         Kind::ShaderPack => {
-            if !zip
-                .file_names()
-                .any(|s| s.starts_with("shaders/") && !s.ends_with('/'))
-            {
+            if !has_shaders(&zip)? {
                 info.warnings.push("В корне ZIP нет файлов шейдеров".into());
             }
         }

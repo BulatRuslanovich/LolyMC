@@ -221,7 +221,7 @@ impl Plan {
                 cancel.check()?;
                 let item = zip.by_index_raw(i)?;
                 if item.is_file() {
-                    files.push((item.name().to_owned(), item.size()));
+                    files.push((item.name()?.into_owned(), item.size()));
                 }
             }
             (doc, archive::digest(zip, cancel)?)
@@ -448,10 +448,7 @@ impl Plan {
                     Kind::Mod
                 } else if zip.index_for_name("pack.mcmeta").is_some() {
                     Kind::ResourcePack
-                } else if zip
-                    .file_names()
-                    .any(|n| n.starts_with("shaders/") && !n.ends_with('/'))
-                {
+                } else if crate::content::has_shaders(&zip)? {
                     Kind::ShaderPack
                 } else {
                     return Err("Выберите мод JAR, ресурспак или набор шейдеров ZIP.".into());

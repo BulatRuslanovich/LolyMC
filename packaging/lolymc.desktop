@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LolyMC
+Comment=Manage local Minecraft Java Edition instances
+Comment[ru]=Управление локальными сборками Minecraft Java Edition
+Exec=lolymc-desktop
+Icon=io.github.BulatRuslanovich.LolyMC
+Terminal=false
+Categories=Game;
+X-AppImage-Version=@VERSION@

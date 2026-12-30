@@ -4,7 +4,6 @@ use crate::{
     installer::size,
     ui::{BASE, LILAC, MUTED, PANEL, action, bold, note},
 };
-use chrono::{DateTime, Local};
 use iced::{
     Alignment, Element, Fill, Task, border, color,
     futures::channel::mpsc::{self, UnboundedSender},
@@ -62,19 +61,6 @@ fn task(run: impl FnOnce(UnboundedSender<Action>) + Send + 'static) -> Task<Msg>
     let (sender, events) = mpsc::unbounded();
     std::thread::spawn(move || run(sender));
     Task::run(events, Msg::Worlds)
-}
-
-fn date(seconds: u64) -> String {
-    i64::try_from(seconds)
-        .ok()
-        .filter(|s| *s != 0)
-        .and_then(|secs| DateTime::from_timestamp(secs, 0))
-        .map(|date| {
-            date.with_timezone(&Local)
-                .format("%d.%m.%Y  %H:%M")
-                .to_string()
-        })
-        .unwrap_or_else(|| "Дата неизвестна".into())
 }
 
 fn summary(outcome: Outcome) -> (Tab, String) {
@@ -355,10 +341,14 @@ fn card<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
         .into()
 }
 fn details<'a>(date_time: u64, bytes: u64) -> Element<'a, Msg> {
-    text(format!("{}    ·    {}", date(date_time), size(bytes)))
-        .size(14)
-        .color(MUTED)
-        .into()
+    text(format!(
+        "{}    ·    {}",
+        crate::dates::world(date_time),
+        size(bytes)
+    ))
+    .size(14)
+    .color(MUTED)
+    .into()
 }
 
 impl State {

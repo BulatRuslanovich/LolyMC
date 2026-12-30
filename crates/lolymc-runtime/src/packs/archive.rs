@@ -87,12 +87,15 @@ pub(super) fn open(path: &Path, cancel: &Cancel) -> Result<Archive> {
     if zip.len() != count || zip.central_directory_start() != offset || zip.offset() != 0 {
         return Err("Повторяющиеся имена или некорректный каталог ZIP.".into());
     }
+    // Check both copies of each name and the byte ranges before using any entry.
+    zip.validate_header_consistency()?;
+    cancel.check()?;
     let mut paths = Paths::default();
     let mut ranges = Vec::with_capacity(count);
     for n in 0..count {
         cancel.check()?;
         let item = zip.by_index_raw(n)?;
-        let name = item.name();
+        let name = item.name()?;
         let dir = item.is_dir();
         let mode = item.unix_mode().unwrap_or_default() & 0o170000;
         if item.encrypted()
@@ -106,12 +109,10 @@ pub(super) fn open(path: &Path, cancel: &Cancel) -> Result<Archive> {
                     .into(),
             );
         }
-        paths.add(name.strip_suffix('/').unwrap_or(name), dir, item.size())?;
-        let stop = item
-            .data_start()
-            .checked_add(item.compressed_size())
-            .ok_or(BAD)?;
-        if stop > offset || item.header_start() >= item.data_start() {
+        paths.add(name.strip_suffix('/').unwrap_or(&name), dir, item.size())?;
+        let start = item.data_start().ok_or(BAD)?;
+        let stop = start.checked_add(item.compressed_size()).ok_or(BAD)?;
+        if stop > offset || item.header_start() >= start {
             return Err(BAD.into());
         }
         ranges.push((item.header_start(), stop));

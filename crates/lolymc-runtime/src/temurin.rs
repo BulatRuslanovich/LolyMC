@@ -165,6 +165,7 @@ impl Unpack<'_> {
         if zip.len() > 50000 {
             return Err("too many files in Java runtime".into());
         }
+        zip.validate_header_consistency()?;
         for n in 0..zip.len() {
             let mut item = zip.by_index(n)?;
             if item.is_dir() {
@@ -173,7 +174,7 @@ impl Unpack<'_> {
             if !item.is_file() || item.is_symlink() {
                 return Err("unexpected runtime archive entry".into());
             }
-            let name = item.name().to_owned();
+            let name = item.name()?.into_owned();
             self.write(&name, &mut item, 0)?;
         }
         Ok(())
