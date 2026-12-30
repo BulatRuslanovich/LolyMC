@@ -80,7 +80,7 @@ impl App {
             Page::Details => self.details(),
             Page::Settings => column![
                 bold("Настройки запуска", 29),
-                note("Параметры действуют до закрытия прототипа."),
+                note("Настройки сохраняются при выходе из раздела. В режиме демо сохранение отключено."),
                 text("Абсолютный путь к подготовленной установке"),
                 text_input("Папка с assets, libraries и versions", &self.root)
                     .on_input(Msg::Root)
@@ -114,9 +114,20 @@ impl App {
         };
         container(row![
             sidebar,
-            scrollable(container(content).padding(30).width(Fill))
-                .height(Fill)
+            scrollable(
+                container(
+                    column![
+                        (!self.storage_error.is_empty())
+                            .then(|| text(&self.storage_error).color(color!(0xffb388))),
+                        content
+                    ]
+                    .spacing(12)
+                )
+                .padding(30)
                 .width(Fill)
+            )
+            .height(Fill)
+            .width(Fill)
         ])
         .height(Fill)
         .width(Fill)
@@ -126,7 +137,7 @@ impl App {
     fn create(&self) -> Element<'_, Msg> {
         let mut form = column![
             bold("Добавить Vanilla", 29),
-            note("Подключите уже установленную версию. Запись хранится до закрытия прототипа."),
+            note("Подключите уже установленную версию."),
             text("Название"),
             text_input("Например, Мой мир", &self.name)
                 .on_input(Msg::Name)
@@ -146,6 +157,15 @@ impl App {
             .into()
     }
     fn library(&self) -> Element<'_, Msg> {
+        if self.items.is_empty() {
+            return column![
+ bold("Библиотека",28),
+ scene(0,208),
+ bold("Добавьте первую сборку",24),
+ note("Подключите установленную Minecraft Java Edition. Моды и загрузки появятся позже."),
+ row![action("Добавить Vanilla",Msg::Go(Page::Create),true),action("Настройки запуска",Msg::Go(Page::Settings),false)].spacing(10)
+ ].spacing(20).into();
+        }
         let item = &self.items[self.selected];
         let cta = if item.demo {
             action("Открыть сборку", Msg::Select(self.selected), true)

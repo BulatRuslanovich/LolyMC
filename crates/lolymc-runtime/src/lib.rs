@@ -54,4 +54,5 @@ pub fn read(
     Ok(data)
 }
 pub mod launch;
+pub mod storage;
 pub mod vanilla;
