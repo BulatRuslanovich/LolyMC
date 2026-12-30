@@ -142,6 +142,10 @@ pub struct Store {
     _lock: File,
 }
 impl Store {
+    pub fn config_dir(&self) -> &Path {
+        self.path.parent().expect("library path has a parent")
+    }
+
     pub fn local() -> Result<(Self, Option<Library>)> {
         let exe = std::env::current_exe()?;
         let base = exe.parent().ok_or("cannot locate executable directory")?;

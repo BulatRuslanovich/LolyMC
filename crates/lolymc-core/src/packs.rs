@@ -42,6 +42,7 @@ pub struct Description {
     pub memory_mib: Option<u32>,
     pub cover_key: Option<String>,
     pub notes: Vec<String>,
+    pub unsupported_components: Vec<String>,
     pub files: Vec<Remote>,
     pub overrides: String,
 }
@@ -68,6 +69,7 @@ impl Description {
             memory_mib: None,
             cover_key: None,
             notes,
+            unsupported_components: Vec::new(),
             files: Vec::new(),
             overrides: "overrides".into(),
         })
@@ -175,6 +177,15 @@ impl Remote {
             Source::CurseForge(c) => c.size,
         }
     }
+    /// Only match a directory entry automatically when the package pins its
+    /// contents. A CurseForge project/file ID alone cannot identify a local JAR.
+    pub fn verified_name(&self) -> Option<&str> {
+        match &self.source {
+            Source::Modrinth(m) => m.path.rsplit('/').next(),
+            Source::CurseForge(c) if c.sha1.is_some() || c.md5.is_some() => c.name.as_deref(),
+            Source::CurseForge(_) => None,
+        }
+    }
     pub fn expected(&self) -> Vec<Checksum> {
         match &self.source {
             Source::Modrinth(m) => vec![
@@ -193,6 +204,14 @@ impl Remote {
             Source::Modrinth(m) => m.downloads.iter().find_map(|s| {
                 modrinth_ids(s).map(|(p, _)| format!("https://modrinth.com/project/{p}"))
             }),
+        }
+    }
+    pub fn project_page(&self) -> Option<String> {
+        match &self.source {
+            Source::CurseForge(c) => {
+                Some(format!("https://www.curseforge.com/projects/{}", c.project))
+            }
+            Source::Modrinth(_) => self.author_page(),
         }
     }
 }
@@ -300,6 +319,7 @@ impl ModrinthIndex {
         let mut result = Description::new(Format::Modrinth, &index.name, game, loader)?;
         result.release = Some(clean_name(&index.version_id));
         let mut names = Paths::default();
+        let mut payloads = BTreeMap::new();
         let mut server_only = 0;
         for mut file in index.files {
             names.add(&file.path, false, file.file_size)?;
@@ -329,6 +349,15 @@ impl ModrinthIndex {
             }
             file.hashes.sha1.make_ascii_lowercase();
             file.hashes.sha512.make_ascii_lowercase();
+            let identity = (file.file_size, file.hashes.sha1.clone());
+            if let Some(previous) = payloads.insert(file.hashes.sha512.clone(), identity.clone())
+                && identity != previous
+            {
+                return Err(format!(
+                    "Различные размеры или SHA-1 при одинаковом SHA-512 — {}",
+                    file.path
+                ));
+            }
             if file.downloads.len() > 16
                 || file.downloads.iter().any(|url| {
                     url.len() > 4096
@@ -380,6 +409,7 @@ pub struct CurseFile {
     pub name: Option<String>,
     pub size: Option<u64>,
     pub sha1: Option<String>,
+    pub md5: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -419,6 +449,7 @@ struct CurseEntry {
     #[serde(rename = "fileLength", alias = "fileSize")]
     size: Option<u64>,
     sha1: Option<String>,
+    md5: Option<String>,
     #[serde(default)]
     hashes: Vec<CurseHash>,
 }
@@ -426,6 +457,37 @@ struct CurseEntry {
 struct CurseHash {
     algo: u32,
     value: String,
+}
+
+// Some exporters add the hash directly, others use CurseForge FileHash.
+// Check every supplied value and never allow one representation to override another.
+fn curse_hash(item: &CurseEntry, algorithm: u32) -> Result<Option<String>> {
+    let (direct, size) = match algorithm {
+        1 => (&item.sha1, 40),
+        2 => (&item.md5, 32),
+        _ => return Ok(None),
+    };
+    let mut result: Option<String> = None;
+    for value in direct.iter().chain(
+        item.hashes
+            .iter()
+            .filter(|h| h.algo == algorithm)
+            .map(|h| &h.value),
+    ) {
+        if value.len() != size
+            || !value.bytes().all(|c| c.is_ascii_hexdigit())
+            || result
+                .as_ref()
+                .is_some_and(|old| !old.eq_ignore_ascii_case(value))
+        {
+            return Err(format!(
+                "Неверная или противоречивая контрольная сумма файла CurseForge {}",
+                item.file
+            ));
+        }
+        result = Some(value.to_ascii_lowercase());
+    }
+    Ok(result)
 }
 
 pub fn curseforge(bytes: &[u8]) -> Result<Description> {
@@ -463,20 +525,13 @@ pub fn curseforge(bytes: &[u8]) -> Result<Description> {
         if item.project == 0 || item.file == 0 || !seen.insert((item.project, item.file)) {
             return Err("Повторяющийся или пустой идентификатор CurseForge".into());
         }
-        let sha1 = item.sha1.or_else(|| {
-            item.hashes
-                .into_iter()
-                .find(|h| h.algo == 1)
-                .map(|h| h.value)
-        });
+        let sha1 = curse_hash(&item, 1)?;
+        let md5 = curse_hash(&item, 2)?;
         if item
             .name
             .as_deref()
             .is_some_and(|s| s.contains('/') || validate_path(s).is_err())
             || item.size.is_some_and(|s| s == 0 || s > MAX_FILE)
-            || sha1
-                .as_ref()
-                .is_some_and(|s| !Checksum::Sha1(s.clone()).valid())
         {
             return Err(format!("Неверное описание файла CurseForge {}", item.file));
         }
@@ -488,6 +543,7 @@ pub fn curseforge(bytes: &[u8]) -> Result<Description> {
                 name: item.name,
                 size: item.size,
                 sha1,
+                md5,
             }),
         });
     }
@@ -539,6 +595,7 @@ pub fn multimc(cfg: &str, index: Option<&[u8]>, fallback: &str) -> Result<Descri
     }
     let name = options.get("name").copied().unwrap_or(fallback);
     let mut warnings = Vec::new();
+    let mut unsupported_components = Vec::new();
     let mut game = None;
     let mut names = Vec::new();
     if let Some(bytes) = index {
@@ -568,7 +625,8 @@ pub fn multimc(cfg: &str, index: Option<&[u8]>, fallback: &str) -> Result<Descri
                             "org.lwjgl" | "org.lwjgl3" | "net.fabricmc.intermediary"
                         )
                     {
-                        warnings.push(format!("Не переносится компонент {}", clean_name(&uid)))
+                        warnings.push(format!("Не переносится компонент {}", clean_name(&uid)));
+                        unsupported_components.push(uid);
                     }
                     continue;
                 }
@@ -593,6 +651,7 @@ pub fn multimc(cfg: &str, index: Option<&[u8]>, fallback: &str) -> Result<Descri
         set_loader(&mut loader, kind, &version, game)?;
     }
     let mut result = Description::new(Format::MultiMc, name, game, loader)?;
+    result.unsupported_components = unsupported_components;
     if options
         .get("OverrideMemory")
         .is_some_and(|v| v.eq_ignore_ascii_case("true") || *v == "1")
@@ -642,8 +701,8 @@ pub fn validate_path(path: &str) -> Result<()> {
     Ok(())
 }
 impl Paths {
-    pub fn add(&mut self, path: &str, dir: bool, size: u64) -> Result<()> {
-        validate_path(path)?;
+    /// Also count files which still need a user-supplied filename.
+    pub fn reserve(&mut self, size: u64) -> Result<()> {
         if size > MAX_FILE
             || self.bytes > MAX_TOTAL - size
             || self.count >= MAX_ENTRIES
@@ -653,6 +712,12 @@ impl Paths {
         }
         self.bytes += size;
         self.count += 1;
+        Ok(())
+    }
+
+    pub fn add(&mut self, path: &str, dir: bool, size: u64) -> Result<()> {
+        validate_path(path)?;
+        self.reserve(size)?;
         let mut parts = path.split('/').peekable();
         let mut key = String::new();
         while let Some(part) = parts.next() {
@@ -695,6 +760,10 @@ pub fn classify(path: &str) -> Group {
                     | "auth"
                     | "oauth"
                     | "authme"
+                    | "credentials"
+                    | "passwords"
+                    | "secrets"
+                    | "tokens"
                     | "sessions"
                     | "cache"
                     | "logs"
@@ -789,5 +858,24 @@ pub fn classify(path: &str) -> Group {
             Group::Settings
         }
         _ => Group::Omit,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn migration_reports_only_unknown_primary_components() {
+        let mmc = br#"{"formatVersion":1,"components":[
+          {"uid":"net.minecraft","version":"1.21.1"},
+          {"uid":"org.lwjgl3","version":"3.3.2"},
+          {"uid":"net.fabricmc.fabric-loader","cachedVersion":"0.16.0"},
+          {"uid":"helper","dependencyOnly":true},
+          {"uid":"other.launcher","version":"1.2"}
+        ]}"#;
+        let item = multimc("name=Test\nPreLaunchCommand=ignored", Some(mmc), "fallback").unwrap();
+        assert_eq!(item.unsupported_components, ["other.launcher"]);
+        assert_eq!(item.loader.unwrap().version, "0.16.0");
+        assert!(item.notes.iter().all(|n| !n.contains("ignored")));
     }
 }

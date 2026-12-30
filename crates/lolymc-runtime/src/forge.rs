@@ -241,8 +241,8 @@ impl Build {
             return Err("processor produced an empty client".into());
         }
         drop(jar);
-        if let Ok(expected) = self.installer.literal("PATCHED_SHA") {
-            ctx.verify_output(&patched, expected)?;
+        if self.installer.data.contains_key("PATCHED_SHA") {
+            ctx.verify_output(&patched, self.installer.literal("PATCHED_SHA")?)?;
         }
         // Supply the module path and FML's explicit library lookups next to the generated client.
         let mut seen = HashSet::new();
@@ -299,7 +299,11 @@ impl Build {
         // Never mutate the previous build. Switch only after validating every new output.
         let target = base.join(&id);
         fs::rename(libraries, &target)?;
-        atomic_write(&pin, &data)?;
+        if let Err(error) = atomic_write(&pin, &data) {
+            // This fresh build has never been published. The old pin still owns its directory.
+            let _ = fs::remove_dir_all(&target);
+            return Err(error);
+        }
         Ok(())
     }
 }
@@ -508,12 +512,19 @@ impl Installation {
         self.version.validate(game, loader)?;
         let mut paths = HashSet::new();
         for file in &self.files {
-            if !file.checksum.valid()
+            if !matches!(file.checksum, Checksum::Sha256(_))
+                || !file.checksum.valid()
                 || !lolymc_core::launch::safe_relative(&file.path)
                 || !paths.insert(file.path.as_str())
             {
                 return Err("invalid installed library".into());
             }
+        }
+        if !forge::patched_paths(game, loader)?
+            .iter()
+            .any(|path| paths.contains(path.as_str()))
+        {
+            return Err("missing patched client in installed profile".into());
         }
         for lib in &self.version.libraries {
             if !paths.contains(lib.path()?.as_str()) {
@@ -554,5 +565,106 @@ impl Installation {
             &path_string(&self.dir(root)?)?,
             plan,
         )?)
+    }
+}
+
+/// ForgeBootstrap's ZIP filesystem cannot round-trip non-ASCII Unix paths
+/// ("Bad escape"). Give it short, local names for just the verified classpath.
+/// The loader resolves symlinks, so use hard links on the same filesystem and
+/// ordinary copies across filesystems. Never alias worlds or the instance.
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_classpath(
+    plan: &mut LaunchPlan,
+    cancel: &Cancel,
+) -> Result<Option<tempfile::TempDir>> {
+    if plan.main_class != "net.minecraftforge.bootstrap.ForgeBootstrap"
+        || plan.classpath.iter().all(|path| path.is_ascii())
+    {
+        return Ok(None);
+    }
+    cancel.check()?;
+    let temp = std::env::temp_dir();
+    let base = if temp.is_absolute()
+        && temp.as_os_str().is_ascii()
+        && !temp.as_os_str().as_encoded_bytes().contains(&b':')
+    {
+        temp
+    } else {
+        "/tmp".into()
+    };
+    let stage = tempfile::Builder::new()
+        .prefix("lolymc-cp-")
+        .tempdir_in(base)?;
+    let mut paths = Vec::with_capacity(plan.classpath.len());
+    for (i, source) in plan.classpath.iter().enumerate() {
+        cancel.check()?;
+        if source.is_ascii() {
+            paths.push(source.clone());
+            continue;
+        }
+        let source = Path::new(source);
+        let name = source
+            .file_name()
+            .filter(|s| s.is_ascii())
+            .ok_or("invalid Forge library name")?;
+        let meta = source.symlink_metadata()?;
+        if !meta.is_file() || downloads::is_link(&meta) || !source.is_absolute() {
+            return Err("invalid Forge library".into());
+        }
+        let directory = stage.path().join(i.to_string());
+        fs::create_dir(&directory)?;
+        let dest = directory.join(name);
+        if fs::hard_link(source, &dest).is_err() && fs::copy(source, &dest)? != meta.len() {
+            return Err("incomplete temporary Forge library".into());
+        }
+        paths.push(path_string(&dest)?);
+    }
+    let cp = plan
+        .jvm
+        .iter()
+        .position(|v| matches!(v.as_str(), "-cp" | "-classpath" | "--class-path"))
+        .ok_or("missing classpath switch")?
+        + 1;
+    *plan.jvm.get_mut(cp).ok_or("missing classpath value")? = paths.join(":");
+    plan.classpath = paths;
+    Ok(Some(stage))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    #[test]
+    fn temporary_bootstrap_classpath_keeps_order_and_lifetime() {
+        let root = tempfile::tempdir().unwrap();
+        let mut files = vec![];
+        for name in ["Сборка 1", "Сборка 2"] {
+            let path = root.path().join(name).join("module.jar");
+            fs::create_dir(path.parent().unwrap()).unwrap();
+            fs::write(&path, name).unwrap();
+            files.push(path_string(&path).unwrap());
+        }
+        let mut plan = LaunchPlan {
+            java: "java".into(),
+            major: 25,
+            working_dir: "Моя игра".into(),
+            natives: "natives".into(),
+            main_class: "net.minecraft.client.main.Main".into(),
+            classpath: files.clone(),
+            jvm: vec!["-cp".into(), files.join(":")],
+            game: vec![],
+        };
+        let cancel = Cancel::default();
+        assert!(linux_classpath(&mut plan, &cancel).unwrap().is_none());
+        plan.main_class = "net.minecraftforge.bootstrap.ForgeBootstrap".into();
+        let stage = linux_classpath(&mut plan, &cancel).unwrap().unwrap();
+        assert_eq!(plan.jvm[1], plan.classpath.join(":"));
+        assert!(plan.jvm[1].is_ascii());
+        assert_eq!(plan.working_dir, "Моя игра");
+        for (src, dest) in files.iter().zip(&plan.classpath) {
+            assert_eq!(fs::read(src).unwrap(), fs::read(dest).unwrap());
+        }
+        drop(stage);
+        assert!(plan.classpath.iter().all(|f| !Path::new(f).exists()));
+        assert!(files.iter().all(|f| Path::new(f).is_file()));
     }
 }

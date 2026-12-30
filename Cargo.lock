@@ -1967,6 +1967,7 @@ dependencies = [
  "fs2",
  "image",
  "lolymc-core",
+ "md-5",
  "open",
  "reqwest",
  "rustix 1.1.7",

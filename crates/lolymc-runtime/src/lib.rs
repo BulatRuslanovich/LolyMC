@@ -53,6 +53,7 @@ pub fn read(
     fs::rename(tmp, path)?;
     Ok(data)
 }
+pub mod diagnostics;
 pub mod downloads;
 pub mod forge;
 pub mod install;
@@ -62,7 +63,10 @@ pub mod loader;
 pub mod storage;
 pub mod temurin;
 pub mod vanilla;
+pub mod visuals;
 pub mod content;
 pub mod packs;
 pub mod worlds;
 pub mod external;
+pub mod modrinth;
+pub mod transfer;

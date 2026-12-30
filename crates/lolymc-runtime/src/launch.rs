@@ -173,6 +173,8 @@ pub fn launch_from(
     let dir = instance_dir(&root, entry)?;
     std::fs::create_dir_all(&dir)?;
     let _guard = exclusive(&crate::downloads::local_path(&dir, ".lolymc.lock")?)?;
+    crate::worlds::recover_locked(&dir)?;
+    crate::content::recover_locked(&dir)?;
     let mut command = java::command(&exe);
     if mode == "dry-run" {
         if major < 9 {
@@ -185,6 +187,8 @@ pub fn launch_from(
         unpack(&root.join("libraries").join(rel), native.path())?;
     }
     java::log_config_uri(&mut plan.jvm)?;
+    #[cfg(target_os = "linux")]
+    let _classpath = crate::forge::linux_classpath(&mut plan, cancel)?;
     java::shorten_classpath(&mut plan, native.path())?;
     cancel.check()?;
     let mut child = command
@@ -225,35 +229,12 @@ fn pump(stream: impl Read, sender: mpsc::SyncSender<String>) {
             break;
         }
         let line = String::from_utf8_lossy(&buffer);
-        let text = redact(line.trim_end());
+        let text = lolymc_core::diagnostics::local_line(line.trim_end());
         if sender.send(text).is_err() {
             break;
         }
     }
 }
-fn redact(line: &str) -> String {
-    let lower = line.to_ascii_lowercase();
-    if [
-        "accesstoken",
-        "access_token",
-        "authorization:",
-        "bearer ",
-        "--clientid",
-        "--xuid",
-        "refresh_token",
-    ]
-    .iter()
-    .any(|key| lower.contains(key))
-    {
-        "[credentials omitted]".into()
-    } else {
-        line.chars()
-            .filter(|c| !c.is_control() || *c == '\t')
-            .take(4096)
-            .collect()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

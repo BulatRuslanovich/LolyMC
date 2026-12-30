@@ -105,7 +105,7 @@ impl App {
                 side = side.push(action(label, Msg::Go(page), self.page == page).width(Fill))
             }
             if !self.demo {
-                side = side.push(
+                side = side.push(action("Modrinth", Msg::Go(Page::Modrinth), self.page == Page::Modrinth).width(Fill)).push(
                     action(
                         "Импорт и экспорт",
                         Msg::Go(Page::Packs),
@@ -146,7 +146,9 @@ impl App {
             Page::Details => self.details(),
             Page::Activity => self.activity(),
             Page::Worlds => self.worlds_view(),
+            Page::Diagnostics => self.diagnostics_view(),
             Page::Content => self.content_view(),
+            Page::Modrinth => self.modrinth_view(),
             Page::Packs => self.packs_view(),
         };
         container(row![
@@ -305,6 +307,9 @@ impl App {
         }
         if self.job.is_some() && !self.running {
             top = top.push(action("Отменить", Msg::Cancel, false))
+        }
+        if self.same_target() && self.installer.preview.is_none() {
+            top = top.push(action("Журнал и диагностика", Msg::Go(Page::Diagnostics), false));
         }
         if !self.logs.is_empty() {
             let mut lines = column![].spacing(4);
@@ -812,6 +817,7 @@ impl App {
                 row![
                     action("Моды и ресурсы", Msg::Go(Page::Content), false),
                     action("Миры и снимки", Msg::Go(Page::Worlds), false),
+                    action("Журнал", Msg::Go(Page::Diagnostics), false),
                     action("Импорт и экспорт", Msg::Go(Page::Packs), false)
                 ]
                 .spacing(10),

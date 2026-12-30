@@ -83,6 +83,32 @@ pub fn releases(kind: Kind, game: &str, xml: &str) -> Result<Vec<Release>> {
     Ok(list)
 }
 
+fn profile_id(game: &str, loader: &Loader) -> String {
+    if loader.kind == Kind::Forge {
+        format!("{game}-forge-{}", loader.version)
+    } else {
+        format!("neoforge-{}", loader.version)
+    }
+}
+
+/// Some profiles locate the patched client via FML instead of listing it on
+/// the classpath. In both formats the installation must account for the file.
+pub fn patched_paths(game: &str, loader: &Loader) -> Result<Vec<String>> {
+    let v = &loader.version;
+    let coords = match loader.kind {
+        Kind::NeoForge => vec![
+            format!("net.neoforged:neoforge:{v}:client"),
+            format!("net.neoforged:minecraft-client-patched:{v}"),
+        ],
+        Kind::Forge => vec![format!("net.minecraftforge:forge:{game}-{v}:client")],
+        _ => return Err("unexpected installer".into()),
+    };
+    coords
+        .into_iter()
+        .map(|name| Ok(name.parse::<Maven>()?.path()))
+        .collect()
+}
+
 pub fn installer_url(game: &str, loader: &Loader) -> Result<String> {
     loader.validate(game)?;
     let prefix = version_prefix(loader.kind, game)?;
@@ -260,11 +286,7 @@ impl Installer {
     pub fn inputs(&self, game: &str, loader: &Loader, launch: &Version) -> Result<Vec<Artifact>> {
         let kind = loader.kind;
         installer_url(game, loader)?;
-        let identity = if kind == Kind::Forge {
-            format!("{game}-forge-{}", loader.version)
-        } else {
-            format!("neoforge-{}", loader.version)
-        };
+        let identity = profile_id(game, loader);
         if self.spec != 1
             || self.minecraft != game
             || self.version != identity
@@ -281,13 +303,21 @@ impl Installer {
             return Err("too many installer libraries".into());
         }
         let patched = self.data_path("PATCHED")?;
-        if !patched.ends_with(".jar")
+        if !patched_paths(game, loader)?.contains(&patched)
+            || !self
+                .client()
+                .any(|p| p.args.windows(2).any(|a| a == ["--output", "{PATCHED}"]))
             || !self
                 .data
                 .get("BINPATCH")
                 .is_some_and(|p| p.client == "/data/client.lzma")
         {
             return Err("missing client patches".into());
+        }
+        if self.data.contains_key("PATCHED_SHA")
+            && !Checksum::Sha1(self.literal("PATCHED_SHA")?.into()).valid()
+        {
+            return Err("invalid patched client checksum".into());
         }
         let mut files = BTreeMap::new();
         let mut names = HashSet::new();
@@ -311,7 +341,26 @@ impl Installer {
                     return Err(format!("undeclared tool {artifact}"));
                 }
             }
+            // Reject unsupported tasks and outputs before any processor can run.
+            if p.task() == Some("DOWNLOAD_MOJMAPS") && !p.copy_mappings() {
+                return Err("unsupported mappings transformation".into());
+            }
+            for (key, value) in &p.outputs {
+                self.data_path(variable(key).ok_or("invalid processor output")?)?;
+                let sum = match variable(value) {
+                    Some(token) => self.literal(token)?,
+                    None => value,
+                };
+                if !Checksum::Sha1(sum.into()).valid() {
+                    return Err("invalid processor output checksum".into());
+                }
+            }
             for arg in &p.args {
+                if let Some(key) = variable(arg)
+                    && !matches!(key, "MINECRAFT_JAR" | "SIDE" | "BINPATCH")
+                {
+                    self.data_path(key)?;
+                }
                 if let Some(name) = bracket(arg)
                     && !names.contains(name)
                 {
@@ -337,7 +386,7 @@ impl Version {
         installer_url(game, loader)?;
         if self.inherits_from != game
             || !loader.kind.supports(&self.main_class)
-            || !valid_token(&self.id)
+            || self.id != profile_id(game, loader)
             || self.libraries.is_empty()
             || self.libraries.len() > 512
         {
@@ -350,6 +399,21 @@ impl Version {
             return Err("too many loader arguments".into());
         }
         for arg in &self.arguments.jvm {
+            if arg.starts_with("${library_directory}/") {
+                for path in arg.split("${classpath_separator}") {
+                    let rel = path
+                        .strip_prefix("${library_directory}/")
+                        .ok_or("invalid module path")?;
+                    if !safe_relative(rel)
+                        || !self
+                            .libraries
+                            .iter()
+                            .any(|l| l.downloads.artifact.path == rel)
+                    {
+                        return Err("unexpected library in module path".into());
+                    }
+                }
+            }
             let fixed = matches!(
                 arg.as_str(),
                 "-Djava.net.preferIPv6Addresses=system"
@@ -373,8 +437,30 @@ impl Version {
                 return Err(format!("unexpected loader JVM option {arg}"));
             }
         }
-        if self.arguments.game.iter().any(|arg| !valid_token(arg)) {
-            return Err("unexpected game option".into());
+        let mut flags = HashSet::new();
+        for pair in self.arguments.game.chunks(2) {
+            let [flag, value] = pair else {
+                return Err("missing loader option value".into());
+            };
+            let valid = match flag.as_str() {
+                "--fml.mcVersion" => value == game,
+                "--fml.neoForgeVersion" => {
+                    loader.kind == Kind::NeoForge && *value == loader.version
+                }
+                "--fml.forgeVersion" => loader.kind == Kind::Forge && *value == loader.version,
+                "--fml.forgeGroup" => value == "net.minecraftforge",
+                "--launchTarget" => matches!(
+                    value.as_str(),
+                    "forgeclient" | "forge_client" | "neoforgeclient"
+                ),
+                "--fml.fmlVersion" | "--fml.neoFormVersion" | "--fml.mcpVersion" => {
+                    valid_token(value)
+                }
+                _ => false,
+            };
+            if !valid || !flags.insert(flag) {
+                return Err(format!("unexpected loader option {flag} {value}"));
+            }
         }
         Ok(())
     }
@@ -423,21 +509,6 @@ impl Version {
         plan.classpath = cp;
         plan.main_class = self.main_class.clone();
         for arg in &self.arguments.jvm {
-            if arg.starts_with("${library_directory}/") {
-                for path in arg.split("${classpath_separator}") {
-                    let rel = path
-                        .strip_prefix("${library_directory}/")
-                        .ok_or("invalid module path")?;
-                    if !safe_relative(rel)
-                        || !self
-                            .libraries
-                            .iter()
-                            .any(|l| l.downloads.artifact.path == rel)
-                    {
-                        return Err("unexpected library in module path".into());
-                    }
-                }
-            }
             let value = arg
                 .replace("${classpath_separator}", sep)
                 .replace("${version_name}", game)
@@ -515,5 +586,106 @@ mod tests {
         assert!(lib.download(Kind::Forge).is_err());
         lib.downloads.artifact.path = "../client.jar".into();
         assert!(lib.path().is_err());
+    }
+    fn profile() -> Version {
+        serde_json::from_value(json!({
+            "id":"neoforge-21.1.269", "inheritsFrom":"1.21.1",
+            "mainClass":BOOTSTRAP,
+            "arguments":{
+                "game":["--fml.neoForgeVersion","21.1.269","--fml.mcVersion","1.21.1","--launchTarget","forgeclient"],
+                "jvm":["-DlibraryDirectory=${library_directory}","-p","${library_directory}/a/b/2/b-2.jar"]
+            },
+            "libraries":[{"name":"a:b:2","downloads":{"artifact":{
+                "path":"a/b/2/b-2.jar","url":"https://maven.neoforged.net/releases/a/b/2/b-2.jar","size":12,"sha1":"a".repeat(40)
+            }}}]
+        })).unwrap()
+    }
+
+    #[test]
+    fn loader_libraries_precede_vanilla_and_replace_older_modules() {
+        let loader = "neoforge:21.1.269".parse().unwrap();
+        for (target, sep) in [(Target::LinuxX64, ":"), (Target::WindowsX64, ";")] {
+            let mut plan = LaunchPlan {
+                java: "java".into(),
+                major: 21,
+                working_dir: "world".into(),
+                natives: "natives".into(),
+                classpath: vec![
+                    "root/libraries/a/b/1/b-1.jar".into(),
+                    "root/libraries/a/c/1/c-1.jar".into(),
+                    "root/versions/1.21.1/1.21.1.jar".into(),
+                ],
+                jvm: vec!["-cp".into(), "old".into()],
+                main_class: "vanilla".into(),
+                game: vec!["--demo".into()],
+            };
+            profile()
+                .configure("1.21.1", &loader, target, "Мой путь", &mut plan)
+                .unwrap();
+            assert_eq!(
+                plan.classpath,
+                [
+                    "Мой путь/a/b/2/b-2.jar",
+                    "root/libraries/a/c/1/c-1.jar",
+                    "root/versions/1.21.1/1.21.1.jar"
+                ]
+            );
+            assert_eq!(plan.jvm[1], plan.classpath.join(sep));
+            assert_eq!(
+                plan.jvm[2..],
+                [
+                    "-DlibraryDirectory=Мой путь",
+                    "-p",
+                    "Мой путь/a/b/2/b-2.jar"
+                ]
+            );
+            assert_eq!(plan.main_class, BOOTSTRAP);
+            assert_eq!(plan.game[0], "--demo");
+        }
+    }
+
+    #[test]
+    fn release_identity_game_arguments_and_module_paths_must_match() {
+        let loader = "neoforge:21.1.269".parse().unwrap();
+        let valid = |v: &Version| v.validate("1.21.1", &loader).is_ok();
+        let mut v = profile();
+        assert!(valid(&v));
+        v.id = "neoforge-21.1.268".into();
+        assert!(!valid(&v));
+        v = profile();
+        v.arguments.game[1] = "21.1.270".into();
+        assert!(!valid(&v));
+        v = profile();
+        v.arguments.game[5] = "forgeserver".into();
+        assert!(!valid(&v));
+        v = profile();
+        v.arguments.jvm[2] = "${library_directory}/other.jar".into();
+        assert!(!valid(&v));
+    }
+
+    #[test]
+    fn validate_all_client_processors_before_execution() {
+        let loader = "neoforge:21.1.269".parse().unwrap();
+        let mut installer:Installer=serde_json::from_value(json!({
+            "minecraft":"1.21.1","version":"neoforge-21.1.269","profile":"NeoForge","spec":1,
+            "data":{"BINPATCH":{"client":"/data/client.lzma"},"PATCHED":{"client":"[net.neoforged:neoforge:21.1.269:client]"}},
+            "processors":[{"sides":["server"],"jar":"unsupported:server:1","args":[]},
+                {"jar":"net.neoforged.installertools:binarypatcher:2","args":["--output","{PATCHED}","--apply","{BINPATCH}"]}],
+            "libraries":[{"name":"net.neoforged.installertools:binarypatcher:2",
+                "downloads":{"artifact":{"path":"net/neoforged/installertools/binarypatcher/2/binarypatcher-2.jar","url":"https://maven.neoforged.net/releases/net/neoforged/installertools/binarypatcher/2/binarypatcher-2.jar","size":2,"sha1":"1".repeat(40)}}}]
+        })).unwrap();
+        let valid = |i: &Installer| i.inputs("1.21.1", &loader, &profile()).is_ok();
+        assert!(valid(&installer));
+        assert_eq!(installer.client().count(), 1);
+        installer.processors[1]
+            .outputs
+            .insert("{PATCHED}".into(), "{UNKNOWN_SHA}".into());
+        assert!(!valid(&installer));
+        installer.processors[1].outputs.clear();
+        installer.processors[1].args.push("{MISSING}".into());
+        assert!(!valid(&installer));
+        installer.processors[1].args.pop();
+        installer.data.get_mut("PATCHED").unwrap().client = "[a:b:2]".into();
+        assert!(!valid(&installer));
     }
 }

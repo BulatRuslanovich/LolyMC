@@ -1,0 +1,277 @@
+//! Public, read-only Modrinth API. Catalog requests are made only in response
+//! to user actions. No tokens or provider responses are persisted in instances.
+use crate::{
+    Result,
+    content::{self, Input, Operation},
+    downloads::{self, Transfer, get_bytes_cancel, local_path},
+    launch::{Cancel, Progress},
+    storage::Entry,
+};
+use lolymc_core::{
+    content::{Inventory, Kind},
+    modrinth::{
+        PAGE_SIZE, Plan, Project, Request, Resolution, Resolver, Search, Selection, Target,
+        Version, valid_id,
+    },
+};
+use reqwest::blocking::Client;
+use serde::de::DeserializeOwned;
+use std::{collections::BTreeMap, fmt, path::Path};
+use url::Url;
+
+const API: &str = "https://api.modrinth.com/v2/";
+const MAX_JSON: u64 = 8 * 1024 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Order {
+    #[default]
+    Relevance,
+    Downloads,
+    Updated,
+    Newest,
+}
+impl Order {
+    pub const ALL: [Self; 4] = [
+        Self::Relevance,
+        Self::Downloads,
+        Self::Updated,
+        Self::Newest,
+    ];
+    fn key(self) -> &'static str {
+        match self {
+            Self::Relevance => "relevance",
+            Self::Downloads => "downloads",
+            Self::Updated => "updated",
+            Self::Newest => "newest",
+        }
+    }
+}
+impl fmt::Display for Order {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Relevance => "По совпадению",
+            Self::Downloads => "По загрузкам",
+            Self::Updated => "По обновлению",
+            Self::Newest => "Сначала новые",
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Details {
+    pub project: Project,
+    pub choices: Vec<Selection>,
+}
+
+pub struct Catalog {
+    client: Client,
+    base: Url,
+    target: Target,
+    cancel: Cancel,
+}
+
+impl Catalog {
+    pub fn new(target: Target, cancel: Cancel) -> Result<Self> {
+        Ok(Self {
+            client: downloads::client()?,
+            base: Url::parse(API)?,
+            target,
+            cancel,
+        })
+    }
+
+    fn get<T: DeserializeOwned>(&self, url: &Url) -> Result<T> {
+        let data = get_bytes_cancel(&self.client, url.as_str(), MAX_JSON, &self.cancel)?;
+        self.cancel.check()?;
+        serde_json::from_slice(&data)
+            .map_err(|e| format!("Modrinth вернул некорректное описание. {e}").into())
+    }
+
+    pub fn search(&self, query: &str, kind: Kind, order: Order, offset: usize) -> Result<Search> {
+        if query.chars().count() > 200 || query.chars().any(char::is_control) {
+            return Err("Введите до 200 символов в одну строку.".into());
+        }
+        let mut url = self.base.join("search")?;
+        let facets = serde_json::to_string(&self.target.facets(kind)?)?;
+        url.query_pairs_mut()
+            .append_pair("query", query.trim())
+            .append_pair("facets", &facets)
+            .append_pair("index", order.key())
+            .append_pair("limit", &PAGE_SIZE.to_string())
+            .append_pair("offset", &offset.to_string());
+        let mut results: Search = self.get(&url)?;
+        results.hits.truncate(PAGE_SIZE);
+        results.hits.retain(|p| p.kind() == Ok(kind));
+        Ok(results)
+    }
+
+    fn project(&self, id: &str) -> Result<Project> {
+        if !valid_id(id) {
+            return Err("Некорректный идентификатор проекта Modrinth.".into());
+        }
+        let mut project: Project = self.get(&self.base.join(&format!("project/{id}"))?)?;
+        if project.id != id {
+            return Err("Modrinth вернул другой проект.".into());
+        }
+        project.kind()?;
+        // Never keep a large Markdown document alive for a whole dependency graph.
+        project.body = project.body.chars().take(16_000).collect();
+        Ok(project)
+    }
+
+    pub fn details(&self, id: &str) -> Result<Details> {
+        let project = self.project(id)?;
+        let loaders = self.target.loaders(project.kind()?)?;
+        let mut url = self.base.join(&format!("project/{id}/version"))?;
+        url.query_pairs_mut()
+            .append_pair(
+                "game_versions",
+                &serde_json::to_string(&[self.target.game()])?,
+            )
+            .append_pair("include_changelog", "false");
+        if !loaders.is_empty() {
+            url.query_pairs_mut()
+                .append_pair("loaders", &serde_json::to_string(&loaders)?);
+        }
+        let versions: Vec<Version> = self.get(&url)?;
+        let choices = self.target.choices(&project, versions)?;
+        Ok(Details { project, choices })
+    }
+
+    fn pinned(&self, id: &str) -> Result<Selection> {
+        if !valid_id(id) {
+            return Err("Некорректный идентификатор версии Modrinth.".into());
+        }
+        let version: Version = self.get(&self.base.join(&format!("version/{id}"))?)?;
+        if version.id != id {
+            return Err("Modrinth вернул другую версию зависимости.".into());
+        }
+        let project = self.project(&version.project_id)?;
+        Ok(self.target.select(&project, version)?)
+    }
+
+    /// The caller has already selected the main version. Resolve all required
+    /// dependencies before requesting any binary, never follow optional edges.
+    pub fn resolve(
+        &self,
+        selected: Selection,
+        replace: Option<String>,
+        inventory: &Inventory,
+        previews: bool,
+    ) -> Result<Plan> {
+        let mut resolver = Resolver::new(selected, replace, inventory)?;
+        let mut answer = None;
+        let mut pinned = BTreeMap::<String, Selection>::new();
+        loop {
+            self.cancel.check()?;
+            match resolver.advance(answer)? {
+                Resolution::Complete(plan) => return Ok(plan),
+                Resolution::Need(Request::Version(id)) => {
+                    let file = match pinned.get(&id) {
+                        Some(file) => file.clone(),
+                        None => {
+                            let file = self.pinned(&id)?;
+                            pinned.insert(id, file.clone());
+                            file
+                        }
+                    };
+                    if !previews && !file.stable() {
+                        return Err(format!(
+                            "Для {} нужна тестовая версия. Разрешите бета- и альфа-версии.",
+                            file.title
+                        )
+                        .into());
+                    }
+                    answer = Some(file);
+                }
+                Resolution::Need(Request::Project(id)) => {
+                    let details = self.details(&id)?;
+                    let title = details.project.title;
+                    let best = details
+                        .choices
+                        .into_iter()
+                        .find(|f| f.stable() || previews)
+                        .ok_or_else(|| format!("Нет подходящей версии зависимости «{title}»."))?;
+                    answer = Some(best);
+                }
+            }
+        }
+    }
+}
+
+/// Verify downloads, then revalidate dependency decisions against the same
+/// locked inventory that supplies the final preview. No instance files are
+/// installed until the user confirms that preview.
+pub fn prepare(
+    root: &Path,
+    entry: &Entry,
+    plan: &Plan,
+    limit_kib: u32,
+    cancel: &Cancel,
+    mut progress: impl FnMut(Progress),
+) -> Result<content::Plan> {
+    let inputs = cache(root, plan, limit_kib, cancel, |event| {
+        progress(Progress::Download(event))
+    })?;
+    progress(Progress::Stage(
+        "Проверяю содержимое файлов и зависимости…".into(),
+    ));
+    content::prepare_checked(root, entry, Operation::Add(inputs), cancel, |inventory| {
+        Ok(plan.check_inventory(inventory)?)
+    })
+}
+
+fn cache(
+    root: &Path,
+    plan: &Plan,
+    limit_kib: u32,
+    cancel: &Cancel,
+    progress: impl FnMut(Transfer),
+) -> Result<Vec<Input>> {
+    cancel.check()?;
+    let mut files = BTreeMap::new();
+    for file in &plan.files {
+        let artifact = &file.artifact;
+        if let Some(size) = files.insert(artifact.path.clone(), artifact)
+            && size.size != artifact.size
+        {
+            return Err("Несовпадение размеров в каталоге Modrinth.".into());
+        }
+    }
+    let missing = downloads::missing(
+        root,
+        files.into_values().cloned().collect(),
+        cancel,
+        |_, _| {},
+    )?;
+    if !missing.is_empty() {
+        downloads::download(
+            &downloads::client()?,
+            root,
+            &missing,
+            limit_kib,
+            cancel,
+            progress,
+        )?;
+    }
+    cancel.check()?;
+    plan.files
+        .iter()
+        .map(|file| {
+            let mut input = Input::remote(
+                local_path(root, &file.artifact.path)?,
+                file.filename.clone(),
+                file.kind,
+                file.origin(),
+                file.artifact.checksum.clone(),
+            );
+            if let Some(previous) = plan.replacement(&file.project) {
+                input = input.replacing(previous.path.clone());
+            }
+            Ok(input)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

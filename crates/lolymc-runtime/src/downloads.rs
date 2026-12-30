@@ -129,6 +129,7 @@ pub fn get_bytes_cancel(client: &Client, url: &str, max: u64, cancel: &Cancel) -
                 let retry = res
                     .headers()
                     .get(reqwest::header::RETRY_AFTER)
+                    .or_else(|| res.headers().get("X-Ratelimit-Reset"))
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.parse::<u64>().ok());
                 let when = retry.map_or_else(|| "позже".into(), |s| format!("через {s} с"));

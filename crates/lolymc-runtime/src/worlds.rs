@@ -3,15 +3,122 @@
 //! The instance lock covers every change, including the complete snapshot copy.
 //! Keep mod and world data disjoint: a world is always restored under a new
 //! name, while swapping mods keeps a verified, restorable undo snapshot.
+mod backup;
+mod catalog;
+pub(crate) mod tree;
+
 use crate::{
     Result,
     downloads::{is_link, local_path},
+    storage::{Entry, instance_dir},
 };
+pub use backup::Backup;
+pub use catalog::{Catalog, Screenshot, Thumbnail, World};
 use std::{
     fs::{self, File},
     io::ErrorKind,
-    path::Path,
+    path::{Path, PathBuf},
 };
+
+use lolymc_core::launch::safe_relative;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Vault {
+    root: PathBuf,
+    entry: Entry,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupKind {
+    World,
+    Mods,
+}
+
+impl BackupKind {
+    fn folder(self) -> &'static str {
+        match self {
+            Self::World => "worlds",
+            Self::Mods => "mods",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Operation {
+    Duplicate(String),
+    BackUp(String),
+    SnapshotMods,
+    Restore(BackupKind, String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    World { folder: String },
+    Saved(Backup),
+    RestoredMods { undo: Option<Backup> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Inspect,
+    Copy,
+    Restore,
+    Undo,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    pub phase: Phase,
+    pub done: u64,
+    pub total: u64,
+}
+
+/// All filesystem targets are resolved again when the action is performed.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Picture {
+    WorldIcon(String),
+    Screenshot(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum Location {
+    World(String),
+    Picture(Picture),
+    Backups(BackupKind),
+}
+
+fn filename(name: &str) -> bool {
+    !name.contains('/') && safe_relative(name)
+}
+
+impl Vault {
+    pub fn new(root: impl Into<PathBuf>, entry: Entry) -> Self {
+        Self {
+            root: root.into(),
+            entry,
+        }
+    }
+
+    fn instance(&self) -> Result<PathBuf> {
+        if !self.root.is_absolute() {
+            return Err("Не указан полный путь к папке данных.".into());
+        }
+        instance_dir(&self.root, &self.entry)
+    }
+
+    fn world(&self, name: &str) -> Result<PathBuf> {
+        if !filename(name) {
+            return Err("Некорректное имя папки мира.".into());
+        }
+        let world = local_path(&self.instance()?, &format!("saves/{name}"))?;
+        if !world.is_dir() {
+            return Err("Папка мира не найдена.".into());
+        }
+        Ok(world)
+    }
+}
 
 const MOD_JOURNAL: &str = ".lolymc-mods-restore";
 const BUSY_WORLD: &str = "Мир открыт в игре. Выйдите из него и повторите попытку.";
@@ -46,7 +153,7 @@ fn id_ok(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-fn rename_new(from: &Path, to: &Path) -> Result<()> {
+pub(crate) fn rename_new(from: &Path, to: &Path) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};

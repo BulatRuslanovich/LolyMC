@@ -2,8 +2,10 @@
 
 mod art;
 mod content;
+mod diagnostics;
 mod forms;
 mod installer;
+mod modrinth;
 mod packs;
 mod ui;
 mod worlds;
@@ -40,7 +42,9 @@ enum Page {
     Activity,
     Content,
     Worlds,
+    Diagnostics,
     Packs,
+    Modrinth,
 }
 
 #[derive(Clone, Debug)]
@@ -58,7 +62,9 @@ enum Msg {
     Install(installer::Action),
     Content(content::Action),
     Worlds(worlds::Action),
+    Diagnostics(diagnostics::Action),
     Packs(packs::Action),
+    Modrinth(modrinth::Action),
     Dropped(std::path::PathBuf),
     FlushDrops,
     BrowseRoot,
@@ -76,7 +82,9 @@ struct App {
     installer: installer::Installer,
     content: content::State,
     worlds: worlds::State,
+    diagnostics: diagnostics::State,
     packs: packs::State,
+    modrinth: modrinth::State,
     dropped: Vec<std::path::PathBuf>,
     store: Option<Store>,
     storage_error: String,
@@ -130,7 +138,9 @@ impl App {
             installer: installer::Installer::default(),
             content: Default::default(),
             worlds: Default::default(),
+            diagnostics: Default::default(),
             packs: Default::default(),
+            modrinth: Default::default(),
             dropped: vec![],
             store: None,
             storage_error: String::new(),
@@ -307,8 +317,10 @@ impl App {
             self.storage_error.clear();
         }
         match msg {
+            Msg::Go(Page::Modrinth) if !self.demo => return Ok(self.open_modrinth()),
             Msg::Go(Page::Content) if !self.demo => return Ok(self.open_content()),
             Msg::Go(Page::Worlds) if !self.demo => return Ok(self.open_worlds()),
+            Msg::Go(Page::Diagnostics) if !self.demo => return Ok(self.open_diagnostics()),
             Msg::Go(Page::Packs) if !self.demo => return Ok(self.open_packs()),
             Msg::Go(page) => {
                 self.go(page);
@@ -319,10 +331,12 @@ impl App {
             Msg::Install(action) => return Ok(self.install_action(action)),
             Msg::Content(action) => return Ok(self.content_action(action)),
             Msg::Worlds(action) => return Ok(self.worlds_action(action)),
+            Msg::Diagnostics(action) => return Ok(self.diagnostics_action(action)),
+            Msg::Modrinth(action) => return Ok(self.modrinth_action(action)),
             Msg::Packs(action) => return Ok(self.packs_action(action)),
             Msg::Back => match self.page {
                 Page::Welcome | Page::Library => {}
-                Page::Edit | Page::Worlds | Page::Content => self.go(Page::Details),
+                Page::Edit | Page::Worlds | Page::Content | Page::Diagnostics => self.go(Page::Details),
                 _ => self.go(Page::Library),
             },
             Msg::Focus(reverse) => {
@@ -351,8 +365,7 @@ impl App {
                         || paths[0].is_dir()
                         || paths[0].extension().is_some_and(|v| {
                             v.eq_ignore_ascii_case("mrpack")
-                                || (v.eq_ignore_ascii_case("zip")
-                                    && matches!(self.page, Page::Library | Page::Create))
+                                || (v.eq_ignore_ascii_case("zip") && self.current().is_none())
                         }))
                 {
                     return Ok(self.drop_pack(paths.remove(0)));
