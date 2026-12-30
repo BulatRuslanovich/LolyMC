@@ -1,0 +1,96 @@
+//! World saves, screenshots and offline backups for a single instance.
+//!
+//! The instance lock covers every change, including the complete snapshot copy.
+//! Keep mod and world data disjoint: a world is always restored under a new
+//! name, while swapping mods keeps a verified, restorable undo snapshot.
+use crate::{
+    Result,
+    downloads::{is_link, local_path},
+};
+use std::{
+    fs::{self, File},
+    io::ErrorKind,
+    path::Path,
+};
+
+const MOD_JOURNAL: &str = ".lolymc-mods-restore";
+const BUSY_WORLD: &str = "Мир открыт в игре. Выйдите из него и повторите попытку.";
+
+/// Hold this handle until the entire copy has finished. Do not copy or reopen
+/// session.lock: closing a second descriptor can release a POSIX record lock.
+pub fn lock_world(path: &Path) -> Result<Option<File>> {
+    let dir = path.symlink_metadata()?;
+    if !dir.is_dir() || is_link(&dir) {
+        return Err("Мир должен находиться в обычной папке.".into());
+    }
+    let lock = local_path(path, "session.lock")?;
+    match lock.symlink_metadata() {
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+        Ok(meta) if !meta.is_file() || is_link(&meta) => {
+            return Err("Недопустимый файл session.lock.".into());
+        }
+        Ok(_) => {}
+    }
+    let handle = File::open(lock)?;
+    handle.try_lock_shared().map_err(|_| BUSY_WORLD)?;
+    // Java FileChannel uses fcntl. On Linux, flock alone does not conflict
+    // with an exclusive POSIX lock held by another process.
+    #[cfg(target_os = "linux")]
+    rustix::fs::fcntl_lock(&handle, rustix::fs::FlockOperation::NonBlockingLockShared)
+        .map_err(|_| BUSY_WORLD)?;
+    Ok(Some(handle))
+}
+
+fn id_ok(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+fn rename_new(from: &Path, to: &Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if to.try_exists()? {
+            return Err(format!("Папка уже существует — {}", to.display()).into());
+        }
+        fs::rename(from, to)?;
+    }
+    Ok(())
+}
+
+/// Call after acquiring the instance's .lolymc.lock and before touching mods.
+/// The only state that needs repair is a crash between the two renames. Never
+/// delete either directory on recovery. A finished swap can leave an orphaned
+/// staging folder, but the verified undo snapshot is still available.
+pub fn recover_locked(instance: &Path) -> Result<()> {
+    let journal = local_path(instance, MOD_JOURNAL)?;
+    if !journal.try_exists()? {
+        return Ok(());
+    }
+    let invalid = "Повреждён журнал восстановления модов. Проверьте папку сборки.";
+    let meta = journal.symlink_metadata()?;
+    if !meta.is_file() || meta.len() != 32 {
+        return Err(invalid.into());
+    }
+    let id = fs::read_to_string(&journal)?;
+    if !id_ok(&id) {
+        return Err(invalid.into());
+    }
+    let current = local_path(instance, "mods")?;
+    if !current.try_exists()? {
+        let original = local_path(instance, &format!(".lolymc-swap-{id}/previous"))?;
+        if !original.is_dir() {
+            return Err("Прервано восстановление модов. Не найдена исходная папка.".into());
+        }
+        rename_new(&original, &current)?;
+    }
+    if !current.is_dir() {
+        return Err(invalid.into());
+    }
+    fs::remove_file(journal)?;
+    Ok(())
+}

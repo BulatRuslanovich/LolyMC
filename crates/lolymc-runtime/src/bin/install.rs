@@ -60,6 +60,9 @@ fn main() -> Result<()> {
             "local JVM"
         }
     );
+    for processor in plan.processors() {
+        println!("Processor: {processor}")
+    }
     if apply {
         plan.apply(limit, &cancel, display)?;
         println!("Installation complete.");

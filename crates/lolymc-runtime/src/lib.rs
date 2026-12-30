@@ -54,6 +54,7 @@ pub fn read(
     Ok(data)
 }
 pub mod downloads;
+pub mod forge;
 pub mod install;
 pub mod java;
 pub mod launch;
@@ -61,3 +62,7 @@ pub mod loader;
 pub mod storage;
 pub mod temurin;
 pub mod vanilla;
+pub mod content;
+pub mod packs;
+pub mod worlds;
+pub mod external;

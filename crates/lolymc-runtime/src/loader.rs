@@ -13,6 +13,13 @@ const MAX_JSON: u64 = 4 * 1024 * 1024;
 
 pub fn list(kind: Kind, game: &str) -> Result<Vec<Release>> {
     let data = get_bytes(&client()?, &kind.list_url(game)?, MAX_JSON)?;
+    if kind.has_processors() {
+        return Ok(lolymc_core::forge::releases(
+            kind,
+            game,
+            std::str::from_utf8(&data)?,
+        )?);
+    }
     Ok(loader::releases(kind, &serde_json::from_slice(&data)?)?)
 }
 

@@ -96,24 +96,69 @@ pub fn client() -> Result<Client> {
         .build()?)
 }
 pub fn get_bytes(client: &Client, url: &str, max: u64) -> Result<Vec<u8>> {
-    if !allowed(&Url::parse(url)?) {
+    get_bytes_cancel(client, url, max, &Cancel::default())
+}
+
+pub fn get_bytes_cancel(client: &Client, url: &str, max: u64, cancel: &Cancel) -> Result<Vec<u8>> {
+    let source = Url::parse(url)?;
+    if !allowed(&source) {
         return Err("unsupported download source".into());
     }
-    let mut res = client.get(url).send().map_err(|e| e.without_url())?;
-    if res.status() != StatusCode::OK {
-        return Err(format!(
-            "HTTP {} from {}",
-            res.status(),
-            res.url().host_str().unwrap_or("?")
-        )
-        .into());
+    let host = source.host_str().unwrap_or("?");
+    for attempt in 0..3 {
+        cancel.check()?;
+        if attempt > 0 {
+            for _ in 0..(attempt * 4) {
+                thread::sleep(Duration::from_millis(50));
+                cancel.check()?;
+            }
+        }
+        let mut res = match client.get(url).send() {
+            Ok(res) => res,
+            Err(e) if attempt < 2 && (e.is_timeout() || e.is_connect() || e.is_request()) => {
+                continue;
+            }
+            Err(e) => return Err(format!("{host}: {}", e.without_url()).into()),
+        };
+        let status = res.status();
+        if status != StatusCode::OK {
+            if attempt < 2 && (status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT) {
+                continue;
+            }
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                let retry = res
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.parse::<u64>().ok());
+                let when = retry.map_or_else(|| "позже".into(), |s| format!("через {s} с"));
+                let message =
+                    format!("{host} ограничил число запросов. Повторите {when} (HTTP 429)");
+                return Err(message.into());
+            }
+            return Err(format!("HTTP {status} from {host}").into());
+        }
+        if res.content_length().is_some_and(|n| n > max) {
+            return Err("response exceeds size limit".into());
+        }
+        let mut data = Vec::new();
+        let mut buf = [0; 32 * 1024];
+        loop {
+            cancel.check()?;
+            match res.read(&mut buf) {
+                Ok(0) => return Ok(data),
+                Ok(n) => {
+                    if data.len() as u64 + n as u64 > max {
+                        return Err("response exceeds size limit".into());
+                    }
+                    data.extend_from_slice(&buf[..n]);
+                }
+                Err(_) if attempt < 2 => break,
+                Err(e) => return Err(format!("{host}: {e}").into()),
+            }
+        }
     }
-    let mut data = Vec::new();
-    (&mut res).take(max + 1).read_to_end(&mut data)?;
-    if data.len() as u64 > max {
-        return Err("response exceeds size limit".into());
-    }
-    Ok(data)
+    Err(format!("{host} unavailable").into())
 }
 
 pub fn is_link(meta: &fs::Metadata) -> bool {
@@ -169,6 +214,12 @@ fn digest<D: Digest>(file: File, cancel: &Cancel) -> Result<String> {
     Ok(out)
 }
 
+pub fn sha256(path: &Path, cancel: &Cancel) -> Result<Checksum> {
+    Ok(Checksum::Sha256(digest::<Sha256>(
+        File::open(path)?,
+        cancel,
+    )?))
+}
 pub fn matches_file(
     path: &Path,
     checksum: &Checksum,
@@ -512,6 +563,34 @@ mod tests {
     const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabcdef";
     const PARTIAL: &str = "HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nConnection: close\r\n\r\ndef";
     const BAD: &str = "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nbroken";
+    #[test]
+    fn metadata_retries_transient_errors_but_respects_request_limits() {
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(3))
+            .build()
+            .unwrap();
+        let (url, server) = response_server(vec![
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabc",
+            OK,
+        ]);
+        assert_eq!(get_bytes(&client, &url, 6).unwrap(), b"abcdef");
+        assert_eq!(server.join().unwrap().len(), 3);
+        let (url, server) = response_server(vec![
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 15\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        ]);
+        assert!(
+            get_bytes(&client, &url, 6)
+                .unwrap_err()
+                .to_string()
+                .contains("15")
+        );
+        assert_eq!(server.join().unwrap().len(), 1);
+        let (url, server) = response_server(vec![OK]);
+        assert!(get_bytes(&client, &url, 5).is_err());
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
     fn example(url: String) -> Artifact {
         Artifact {
             path: "test.jar".into(),

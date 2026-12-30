@@ -130,12 +130,18 @@ fn json_file(root: &Path, artifact: &Artifact, client: &Client, cancel: &Cancel)
 }
 
 #[derive(Clone, Debug)]
+enum Components {
+    Knot(Profile),
+    Forge(Option<Box<crate::forge::Build>>),
+}
+
+#[derive(Clone, Debug)]
 pub struct Plan {
     root: PathBuf,
     entry: Entry,
     files: Vec<Artifact>,
     runtime: Option<Runtime>,
-    loader: Option<(Loader, Profile)>,
+    loader: Option<(Loader, Components)>,
     pub java_major: u64,
     pub existing_java: Option<PathBuf>,
 }
@@ -154,6 +160,12 @@ impl Plan {
     }
     pub fn loader(&self) -> Option<&Loader> {
         self.loader.as_ref().map(|(loader, _)| loader)
+    }
+    pub fn processors(&self) -> Vec<String> {
+        match &self.loader {
+            Some((_, Components::Forge(Some(build)))) => build.processors(),
+            _ => Vec::new(),
+        }
     }
     pub fn needs_java(&self) -> bool {
         self.runtime.is_some()
@@ -182,8 +194,20 @@ impl Plan {
         let pin = local_path(root, &format!("metadata/mojang/{}", pin(self.id())?))?;
         fs::create_dir_all(pin.parent().ok_or("invalid pin path")?)?;
         atomic_write(&pin, &serde_json::to_vec_pretty(&self.entry)?)?;
-        if let Some((loader, profile)) = &self.loader {
-            crate::loader::write(root, self.id(), loader, profile)?;
+        if let Some((loader, component)) = &self.loader {
+            match component {
+                Components::Knot(profile) => {
+                    crate::loader::write(root, self.id(), loader, profile)?
+                }
+                Components::Forge(Some(build)) => {
+                    let exe = match &self.existing_java {
+                        Some(path) => path.clone(),
+                        None => java::resolve(root, "auto", self.java_major)?,
+                    };
+                    build.apply(root, loader, &exe, cancel, &mut progress)?
+                }
+                Components::Forge(None) => {}
+            }
         }
         Ok(())
     }
@@ -240,9 +264,26 @@ pub fn prepare_for(
         return Err("unexpected Vanilla source".into());
     }
     let loader = if let Some(component) = loader {
-        let profile = crate::loader::prepare(&root, &client, id, component, cancel, &mut progress)?;
-        artifacts.extend(profile.artifacts(id, component)?);
-        Some((component.clone(), profile))
+        let parts = if component.kind.has_processors() {
+            let build = crate::forge::Build::prepare(
+                &root,
+                &client,
+                component,
+                &doc,
+                cancel,
+                &mut progress,
+            )?;
+            if let Some(build) = &build {
+                artifacts.extend(build.inputs().cloned())
+            }
+            Components::Forge(build.map(Box::new))
+        } else {
+            let profile =
+                crate::loader::prepare(&root, &client, id, component, cancel, &mut progress)?;
+            artifacts.extend(profile.artifacts(id, component)?);
+            Components::Knot(profile)
+        };
+        Some((component.clone(), parts))
     } else {
         None
     };

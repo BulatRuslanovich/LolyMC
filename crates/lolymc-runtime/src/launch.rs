@@ -141,13 +141,20 @@ pub fn launch_from(
             progress(Progress::Assets(done, total))
         })?;
     if let Some(loader) = &entry.loader {
-        let profile = crate::loader::read(&root, id, loader)?;
-        let artifacts = profile.artifacts(id, loader)?;
-        let missing = crate::downloads::missing(&root, artifacts, cancel, |done, total| {
-            progress(Progress::Assets(done, total))
-        })?;
-        errors.extend(missing.into_iter().map(|a| a.path));
-        profile.configure(id, loader, target, &path_string(&root)?, &mut plan)?;
+        if loader.kind.has_processors() {
+            progress(Progress::Stage(format!("Проверка {loader}")));
+            let installation = crate::forge::Installation::read(&root, id, loader)?;
+            installation.verify(&root, cancel)?;
+            installation.configure(&root, target, &mut plan)?;
+        } else {
+            let profile = crate::loader::read(&root, id, loader)?;
+            let artifacts = profile.artifacts(id, loader)?;
+            let missing = crate::downloads::missing(&root, artifacts, cancel, |done, total| {
+                progress(Progress::Assets(done, total))
+            })?;
+            errors.extend(missing.into_iter().map(|a| a.path));
+            profile.configure(id, loader, target, &path_string(&root)?, &mut plan)?;
+        }
         progress(Progress::Log(format!("{loader}, {}", plan.main_class)));
     }
     if !errors.is_empty() {

@@ -17,19 +17,28 @@ pub const QUILT_MAVEN: &str = "https://maven.quiltmc.org/repository/release/";
 pub enum Kind {
     Fabric,
     Quilt,
+    NeoForge,
+    Forge,
 }
 
 impl Kind {
+    pub fn has_processors(self) -> bool {
+        matches!(self, Self::NeoForge | Self::Forge)
+    }
     pub fn id(self) -> &'static str {
         match self {
             Self::Fabric => "fabric",
             Self::Quilt => "quilt",
+            Self::NeoForge => "neoforge",
+            Self::Forge => "forge",
         }
     }
     pub fn api(self) -> &'static str {
         match self {
             Self::Fabric => "https://meta.fabricmc.net/v2",
             Self::Quilt => "https://meta.quiltmc.org/v3",
+            Self::NeoForge => "https://maven.neoforged.net/releases/net/neoforged/neoforge",
+            Self::Forge => "https://maven.minecraftforge.net/net/minecraftforge/forge",
         }
     }
     pub fn supports(self, name: &str) -> bool {
@@ -40,17 +49,31 @@ impl Kind {
                     | "net.fabricmc.loader.launch.knot.KnotClient"
             ),
             Self::Quilt => name == "org.quiltmc.loader.impl.launch.knot.KnotClient",
+            Self::NeoForge => matches!(
+                name,
+                "cpw.mods.bootstraplauncher.BootstrapLauncher" | "net.neoforged.fml.startup.Client"
+            ),
+            Self::Forge => matches!(
+                name,
+                "cpw.mods.bootstraplauncher.BootstrapLauncher"
+                    | "net.minecraftforge.bootstrap.ForgeBootstrap"
+            ),
         }
     }
     pub fn coordinate(self) -> &'static str {
         match self {
             Self::Fabric => "net.fabricmc:fabric-loader",
             Self::Quilt => "org.quiltmc:quilt-loader",
+            Self::NeoForge => "net.neoforged:neoforge",
+            Self::Forge => "net.minecraftforge:forge",
         }
     }
     pub fn list_url(self, game: &str) -> Result<String, String> {
         if !valid_token(game) {
             return Err("invalid game version for mod loader".into());
+        }
+        if self.has_processors() {
+            return Ok(format!("{}/maven-metadata.xml", self.api()));
         }
         Ok(format!("{}/versions/loader/{game}", self.api()))
     }
@@ -61,6 +84,8 @@ impl fmt::Display for Kind {
         f.write_str(match self {
             Self::Fabric => "Fabric",
             Self::Quilt => "Quilt",
+            Self::NeoForge => "NeoForge",
+            Self::Forge => "Forge",
         })
     }
 }
@@ -70,6 +95,8 @@ impl FromStr for Kind {
         match s.to_ascii_lowercase().as_str() {
             "fabric" => Ok(Kind::Fabric),
             "quilt" => Ok(Kind::Quilt),
+            "neoforge" => Ok(Kind::NeoForge),
+            "forge" => Ok(Kind::Forge),
             _ => Err(format!("unsupported loader {s}")),
         }
     }
@@ -94,9 +121,7 @@ impl fmt::Display for Loader {
 impl FromStr for Loader {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
-        let (kind, version) = s
-            .split_once(':')
-            .ok_or("expected fabric:VERSION or quilt:VERSION")?;
+        let (kind, version) = s.split_once(':').ok_or("expected loader:VERSION")?;
         Self::new(kind.parse()?, version)
     }
 }
@@ -288,7 +313,10 @@ pub struct Profile {
 impl Profile {
     pub fn validate(&self, game: &str, loader: &Loader) -> Result<(), String> {
         loader.validate(game)?;
-        if self.inherits_from != game || !loader.kind.supports(&self.main_class) {
+        if loader.kind.has_processors()
+            || self.inherits_from != game
+            || !loader.kind.supports(&self.main_class)
+        {
             return Err("loader profile does not match the game or main class".into());
         }
         if !self.arguments.game.is_empty()

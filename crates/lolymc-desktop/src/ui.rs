@@ -15,13 +15,13 @@ fn loader_label(value: Option<&Loader>) -> String {
         .map(ToString::to_string)
         .unwrap_or_else(|| "Vanilla".into())
 }
-const INK: Color = color!(0xf5f3fc);
-const MUTED: Color = color!(0xb2afc5);
-const LILAC: Color = color!(0xc2a5ff);
-const PANEL: Color = color!(0x22212e);
-const BASE: Color = color!(0x111117);
+pub(crate) const INK: Color = color!(0xf5f3fc);
+pub(crate) const MUTED: Color = color!(0xb2afc5);
+pub(crate) const LILAC: Color = color!(0xc2a5ff);
+pub(crate) const PANEL: Color = color!(0x22212e);
+pub(crate) const BASE: Color = color!(0x111117);
 
-fn bold<'a>(s: &'a str, n: u32) -> iced::widget::Text<'a> {
+pub(crate) fn bold<'a>(s: &'a str, n: u32) -> iced::widget::Text<'a> {
     text(s)
         .size(n)
         .font(Font {
@@ -30,10 +30,10 @@ fn bold<'a>(s: &'a str, n: u32) -> iced::widget::Text<'a> {
         })
         .color(INK)
 }
-fn note(s: &str) -> iced::widget::Text<'_> {
+pub(crate) fn note(s: &str) -> iced::widget::Text<'_> {
     text(s).size(14).color(MUTED)
 }
-fn action(label: &str, msg: Msg, active: bool) -> button::Button<'_, Msg> {
+pub(crate) fn action(label: &str, msg: Msg, active: bool) -> button::Button<'_, Msg> {
     button(text(label).size(15))
         .padding([11, 16])
         .on_press(msg)
@@ -61,7 +61,7 @@ fn scene<'a>(i: usize, h: u32) -> Element<'a, Msg> {
         .height(h)
         .into()
 }
-fn input<'a>(hint: &str, value: &str, change: fn(String) -> Change) -> Element<'a, Msg> {
+pub(crate) fn input<'a>(hint: &str, value: &str, change: fn(String) -> Change) -> Element<'a, Msg> {
     text_input(hint, value)
         .on_input(move |value| Msg::Edit(change(value)))
         .padding(12)
@@ -104,6 +104,16 @@ impl App {
             ] {
                 side = side.push(action(label, Msg::Go(page), self.page == page).width(Fill))
             }
+            if !self.demo {
+                side = side.push(
+                    action(
+                        "Импорт и экспорт",
+                        Msg::Go(Page::Packs),
+                        self.page == Page::Packs,
+                    )
+                    .width(Fill),
+                );
+            }
             side = side
                 .push(space::vertical())
                 .push(note("Локальный профиль"))
@@ -135,6 +145,9 @@ impl App {
             Page::Create | Page::Edit | Page::Settings | Page::Welcome => self.editor(),
             Page::Details => self.details(),
             Page::Activity => self.activity(),
+            Page::Worlds => self.worlds_view(),
+            Page::Content => self.content_view(),
+            Page::Packs => self.packs_view(),
         };
         container(row![
             sidebar,
@@ -198,12 +211,23 @@ impl App {
                         .size(14)
                         .color(MUTED),
                 );
+            let tools = plan.processors();
+            if !tools.is_empty() {
+                top = top
+                    .push(
+                        text("После подтверждения запустятся инструменты загрузчика на Java.")
+                            .color(color!(0xffce98)),
+                    )
+                    .push(text(tools.join("   →   ")).size(14).color(MUTED));
+            }
             if self.same_target() {
                 top = top.push(
                     row![
                         action(
                             if count > 0 {
                                 "Скачать и установить"
+                            } else if !tools.is_empty() {
+                                "Установить загрузчик"
                             } else if plan.needs_java() {
                                 "Установить Java"
                             } else {
@@ -313,7 +337,7 @@ impl App {
              .push(input("Например, Steve",&f.profile,Change::Profile))
              .push(note("Новый ник создаёт отдельный профиль. На серверах у него могут быть другие права и инвентарь."))
              .push(text("Папка для новых сборок"))
-             .push(input("Полный путь",&f.root,Change::Root));
+             .push(row![input("Полный путь",&f.root,Change::Root),action("Выбрать",Msg::BrowseRoot,false)].spacing(8));
         } else {
             form = form
                 .push(bold(
@@ -385,6 +409,16 @@ impl App {
                             "Quilt",
                             choose(Some(Kind::Quilt)),
                             f.kind == Some(Kind::Quilt)
+                        ),
+                        action(
+                            "NeoForge",
+                            choose(Some(Kind::NeoForge)),
+                            f.kind == Some(Kind::NeoForge)
+                        ),
+                        action(
+                            "Forge",
+                            choose(Some(Kind::Forge)),
+                            f.kind == Some(Kind::Forge)
                         )
                     ]
                     .spacing(8),
@@ -456,7 +490,13 @@ impl App {
                     ))
                     .push(input("Ник для этой сборки", &f.profile, Change::Profile));
                 if self.page == Page::Create {
-                    form = form.push(input("Другая папка данных", &f.root, Change::Root))
+                    form = form.push(
+                        row![
+                            input("Другая папка данных", &f.root, Change::Root),
+                            action("Выбрать", Msg::BrowseRoot, false)
+                        ]
+                        .spacing(8),
+                    )
                 }
             }
             if global {
@@ -468,7 +508,13 @@ impl App {
             }
             form = form
                 .push(text("Java x64"))
-                .push(input("auto или путь к Java", &f.java, Change::Java))
+                .push(
+                    row![
+                        input("auto или путь к Java", &f.java, Change::Java),
+                        action("Выбрать", Msg::BrowseJava, false)
+                    ]
+                    .spacing(8),
+                )
                 .push(text("Оперативная память, МиБ"))
                 .push(input("По умолчанию", &f.memory, Change::Memory))
                 .push(text("Параметры JVM"))
@@ -615,6 +661,8 @@ impl App {
                         match it.loader.as_ref().map(|l| l.kind) {
                             Some(Kind::Fabric) => "Fabric",
                             Some(Kind::Quilt) => "Quilt",
+                            Some(Kind::NeoForge) => "NeoForge",
+                            Some(Kind::Forge) => "Forge",
                             None => "Vanilla",
                         }
                     }
@@ -751,10 +799,23 @@ impl App {
                         .spacing(10),
                     );
                 } else {
+                    if it.loader.as_ref().is_some_and(|l| l.kind.has_processors()) {
+                        col=col.push(note("Для проверки понадобится архив установщика из репозитория загрузчика. Инструменты Java запустятся только после подтверждения."));
+                    }
                     col=col.push(note("Сначала проверим файлы и подберём Java. Перед загрузкой вы увидите размер и список изменений."))
                         .push(action("Подготовить установку",Msg::Install(Action::Prepare),true));
                 }
             }
+        }
+        if !self.demo {
+            col = col.push(
+                row![
+                    action("Моды и ресурсы", Msg::Go(Page::Content), false),
+                    action("Миры и снимки", Msg::Go(Page::Worlds), false),
+                    action("Импорт и экспорт", Msg::Go(Page::Packs), false)
+                ]
+                .spacing(10),
+            )
         }
         col.into()
     }

@@ -1,9 +1,12 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod art;
+mod content;
 mod forms;
 mod installer;
+mod packs;
 mod ui;
+mod worlds;
 use forms::{Change, Form};
 use iced::{Element, Task, Theme};
 use lolymc_runtime::{
@@ -16,6 +19,7 @@ use std::{collections::VecDeque, path::Path};
 fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
         .title("LolyMC")
+        .subscription(App::subscription)
         .window(iced::window::Settings {
             size: iced::Size::new(1160., 760.),
             min_size: Some(iced::Size::new(920., 620.)),
@@ -34,6 +38,9 @@ enum Page {
     Edit,
     Settings,
     Activity,
+    Content,
+    Worlds,
+    Packs,
 }
 
 #[derive(Clone, Debug)]
@@ -49,6 +56,16 @@ enum Msg {
     SwitchProfile(String),
     Rescan,
     Install(installer::Action),
+    Content(content::Action),
+    Worlds(worlds::Action),
+    Packs(packs::Action),
+    Dropped(std::path::PathBuf),
+    FlushDrops,
+    BrowseRoot,
+    BrowseJava,
+    Chosen(Option<Change>),
+    Back,
+    Focus(bool),
     Play,
     Cancel,
     Progress(Progress),
@@ -57,6 +74,10 @@ enum Msg {
 
 struct App {
     installer: installer::Installer,
+    content: content::State,
+    worlds: worlds::State,
+    packs: packs::State,
+    dropped: Vec<std::path::PathBuf>,
     store: Option<Store>,
     storage_error: String,
     demo: bool,
@@ -107,6 +128,10 @@ impl App {
         Self {
             data,
             installer: installer::Installer::default(),
+            content: Default::default(),
+            worlds: Default::default(),
+            packs: Default::default(),
+            dropped: vec![],
             store: None,
             storage_error: String::new(),
             demo: false,
@@ -247,6 +272,24 @@ impl App {
         }
         Ok(())
     }
+    fn subscription(&self) -> iced::Subscription<Msg> {
+        iced::event::listen_with(|event, status, _| match event {
+            iced::Event::Window(iced::window::Event::FileDropped(path)) => Some(Msg::Dropped(path)),
+            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Named(key),
+                modifiers,
+                ..
+            }) if status == iced::event::Status::Ignored => {
+                use iced::keyboard::key::Named;
+                match key {
+                    Named::Tab => Some(Msg::Focus(modifiers.shift())),
+                    Named::Escape => Some(Msg::Back),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+    }
     fn update(&mut self, msg: Msg) -> Task<Msg> {
         match self.handle(msg) {
             Ok(task) => task,
@@ -264,6 +307,9 @@ impl App {
             self.storage_error.clear();
         }
         match msg {
+            Msg::Go(Page::Content) if !self.demo => return Ok(self.open_content()),
+            Msg::Go(Page::Worlds) if !self.demo => return Ok(self.open_worlds()),
+            Msg::Go(Page::Packs) if !self.demo => return Ok(self.open_packs()),
             Msg::Go(page) => {
                 self.go(page);
                 if page == Page::Create && self.installer.versions.is_empty() {
@@ -271,6 +317,78 @@ impl App {
                 }
             }
             Msg::Install(action) => return Ok(self.install_action(action)),
+            Msg::Content(action) => return Ok(self.content_action(action)),
+            Msg::Worlds(action) => return Ok(self.worlds_action(action)),
+            Msg::Packs(action) => return Ok(self.packs_action(action)),
+            Msg::Back => match self.page {
+                Page::Welcome | Page::Library => {}
+                Page::Edit | Page::Worlds | Page::Content => self.go(Page::Details),
+                _ => self.go(Page::Library),
+            },
+            Msg::Focus(reverse) => {
+                return Ok(if reverse {
+                    iced::widget::operation::focus_previous()
+                } else {
+                    iced::widget::operation::focus_next()
+                });
+            }
+            Msg::Dropped(path) if !self.demo && self.page != Page::Welcome => {
+                self.dropped.push(path);
+                if self.dropped.len() == 1 {
+                    let (tx, rx) = iced::futures::channel::oneshot::channel();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(125));
+                        let _ = tx.send(());
+                    });
+                    return Ok(Task::perform(rx, |_| Msg::FlushDrops));
+                }
+            }
+            Msg::Dropped(_) => {}
+            Msg::FlushDrops => {
+                let mut paths = std::mem::take(&mut self.dropped);
+                if paths.len() == 1
+                    && (self.page == Page::Packs
+                        || paths[0].is_dir()
+                        || paths[0].extension().is_some_and(|v| {
+                            v.eq_ignore_ascii_case("mrpack")
+                                || (v.eq_ignore_ascii_case("zip")
+                                    && matches!(self.page, Page::Library | Page::Create))
+                        }))
+                {
+                    return Ok(self.drop_pack(paths.remove(0)));
+                }
+                if self.current().is_none() {
+                    self.storage_error = "Выберите сборку для добавления модов или ресурсов".into();
+                } else if !paths.is_empty() {
+                    return Ok(self.drop_content(paths));
+                }
+            }
+            Msg::BrowseRoot => {
+                return Ok(Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Папка данных LolyMC")
+                            .pick_folder()
+                            .await
+                            .and_then(|f| f.path().to_str().map(|p| Change::Root(p.to_string())))
+                    },
+                    Msg::Chosen,
+                ));
+            }
+            Msg::BrowseJava => {
+                return Ok(Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Java x64")
+                            .pick_file()
+                            .await
+                            .and_then(|f| f.path().to_str().map(|p| Change::Java(p.to_string())))
+                    },
+                    Msg::Chosen,
+                ));
+            }
+            Msg::Chosen(Some(change)) => self.form.edit(change),
+            Msg::Chosen(None) => {}
             Msg::Select(i) => {
                 if let Some(item) = self.data.instances.get(i) {
                     let mut next = self.data.clone();

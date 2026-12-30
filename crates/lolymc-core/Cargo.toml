@@ -7,4 +7,5 @@ edition = "2024"
 md-5 = "0.10"
 serde.workspace = true
 serde_json.workspace = true
-
+toml = "0.9"
+semver = "1"
