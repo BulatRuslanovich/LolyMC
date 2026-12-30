@@ -2,6 +2,7 @@
 
 mod art;
 mod forms;
+mod installer;
 mod ui;
 use forms::{Change, Form};
 use iced::{Element, Task, Theme};
@@ -47,6 +48,7 @@ enum Msg {
     FilterFavorites,
     SwitchProfile(String),
     Rescan,
+    Install(installer::Action),
     Play,
     Cancel,
     Progress(Progress),
@@ -54,6 +56,7 @@ enum Msg {
 }
 
 struct App {
+    installer: installer::Installer,
     store: Option<Store>,
     storage_error: String,
     demo: bool,
@@ -103,6 +106,7 @@ impl App {
     fn empty(data: Library) -> Self {
         Self {
             data,
+            installer: installer::Installer::default(),
             store: None,
             storage_error: String::new(),
             demo: false,
@@ -175,6 +179,7 @@ impl App {
         if next.instances.len() != self.data.instances.len() {
             self.persist(next)?
         }
+        self.scan_pins();
         self.storage_error = warnings.join("\n");
         Ok(())
     }
@@ -207,7 +212,9 @@ impl App {
         } else {
             next.instances.push(item)
         }
-        self.persist(next)
+        self.persist(next)?;
+        self.scan_pins();
+        Ok(())
     }
     fn submit(&mut self) -> RuntimeResult<()> {
         match self.page {
@@ -217,6 +224,9 @@ impl App {
                     .apply_defaults(&self.data, self.page == Page::Welcome)?;
                 if !self.demo {
                     storage::ensure_root(Path::new(&data.root))?
+                }
+                if self.data.root != data.root {
+                    self.installer.versions.clear()
                 }
                 self.persist(data)?;
                 self.go(Page::Library);
@@ -237,36 +247,6 @@ impl App {
         }
         Ok(())
     }
-    fn play(&mut self) -> Task<Msg> {
-        if self.job.is_some() || self.demo {
-            return Task::none();
-        }
-        let Some(item) = self.current().cloned() else {
-            return Task::none();
-        };
-        let settings = item.settings(&self.data.defaults());
-        let cancel = Cancel::default();
-        self.job = Some(cancel.clone());
-        self.status = format!("Проверка Minecraft {}…", item.version);
-        self.logs.clear();
-        self.go(Page::Activity);
-        let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
-        std::thread::spawn(move || {
-            let source = Path::new(&settings.root).join("metadata/mojang");
-            let result = lolymc_runtime::launch::launch_from(
-                "play",
-                &item,
-                &settings,
-                &source,
-                &cancel,
-                |event| {
-                    let _ = sender.unbounded_send(Msg::Progress(event));
-                },
-            );
-            let _ = sender.unbounded_send(Msg::Finished(result.map_err(|e| e.to_string())));
-        });
-        Task::run(receiver, std::convert::identity)
-    }
     fn update(&mut self, msg: Msg) -> Task<Msg> {
         match self.handle(msg) {
             Ok(task) => task,
@@ -277,11 +257,20 @@ impl App {
         }
     }
     fn handle(&mut self, msg: Msg) -> RuntimeResult<Task<Msg>> {
-        if self.store.is_some() || self.demo {
-            self.storage_error.clear()
+        if self.store.is_none() && !self.demo {
+            return Ok(Task::none());
+        }
+        if !matches!(msg, Msg::Progress(_)) {
+            self.storage_error.clear();
         }
         match msg {
-            Msg::Go(page) => self.go(page),
+            Msg::Go(page) => {
+                self.go(page);
+                if page == Page::Create && self.installer.versions.is_empty() {
+                    return Ok(self.get_versions(false));
+                }
+            }
+            Msg::Install(action) => return Ok(self.install_action(action)),
             Msg::Select(i) => {
                 if let Some(item) = self.data.instances.get(i) {
                     let mut next = self.data.clone();
@@ -321,30 +310,8 @@ impl App {
                 }
             }
             Msg::Cancel => {}
-            Msg::Progress(Progress::Assets(done, total)) => {
-                self.status = format!("Проверка ресурсов   {done} / {total}");
-                self.progress = Some(done as f32 / total.max(1) as f32);
-            }
-            Msg::Progress(Progress::Running) => {
-                self.running = true;
-                self.progress = None;
-                self.status = "Игра запущена".into()
-            }
-            Msg::Progress(Progress::Log(line)) => {
-                if self.logs.len() >= 500 {
-                    self.logs.pop_front();
-                }
-                self.logs.push_back(line);
-            }
-            Msg::Finished(result) => {
-                self.progress = None;
-                self.running = false;
-                self.job = None;
-                self.status = match result {
-                    Ok(()) => "Игра завершена".into(),
-                    Err(e) => format!("Ошибка запуска — {e}"),
-                };
-            }
+            Msg::Progress(event) => self.report(event),
+            Msg::Finished(result) => self.finish_job(result, "Игра завершена", "Ошибка запуска"),
         }
         Ok(Task::none())
     }

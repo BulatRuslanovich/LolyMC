@@ -170,6 +170,10 @@ impl Target {
             }
             jvm.push(arg.clone());
         }
+        if let Some(log) = crate::install::logging(doc)? {
+            jvm.push(format!("-Dlog4j.configurationFile={root}/{}", log.path));
+            jvm.push("-Dlog4j2.formatMsgNoLookups=true".into());
+        }
         jvm.extend(expand(p.jvm, &vars)?);
         let game = expand(p.game, &vars)?;
         Ok(LaunchPlan {

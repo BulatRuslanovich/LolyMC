@@ -1,0 +1,311 @@
+//! Build a preview first. Only the explicit apply step writes game binaries or a runtime.
+use crate::{
+    Result,
+    downloads::{self, local_path, matches_file},
+    java,
+    launch::{Cancel, Progress, target},
+    storage::{atomic_write, ensure_root, exclusive},
+    temurin::Runtime,
+};
+use lolymc_core::{
+    Entry, Index,
+    install::{Artifact, Checksum, VERSION_INDEX, asset_index, vanilla_files},
+    instances::valid_id,
+};
+use reqwest::blocking::Client;
+use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+const MAX_JSON: u64 = 12 * 1024 * 1024;
+
+#[derive(Clone, Debug)]
+pub struct Version {
+    pub id: String,
+    pub release: bool,
+}
+
+fn index_path(root: &Path) -> Result<PathBuf> {
+    local_path(root, "metadata/mojang/index.json")
+}
+fn parse_index(data: &[u8]) -> Result<Index> {
+    let index: Index = serde_json::from_slice(data)?;
+    if index.versions.is_empty() {
+        return Err("empty Minecraft catalogue".into());
+    }
+    Ok(index)
+}
+pub fn pin(id: &str) -> Result<String> {
+    if !valid_id(id) {
+        return Err("invalid Minecraft version".into());
+    }
+    Ok(format!("installed/{id}.json"))
+}
+pub fn is_installed(root: &Path, id: &str) -> bool {
+    pin(id)
+        .and_then(|pin| local_path(root, &format!("metadata/mojang/{pin}")))
+        .is_ok_and(|p| p.is_file())
+}
+fn fetch_index(root: &Path, client: &Client) -> Result<Index> {
+    let data = downloads::get_bytes(client, VERSION_INDEX, MAX_JSON)?;
+    let index = parse_index(&data)?;
+    let path = index_path(root)?;
+    fs::create_dir_all(path.parent().ok_or("invalid metadata path")?)?;
+    atomic_write(&path, &data)?;
+    Ok(index)
+}
+
+pub fn versions(root: &Path, online: bool) -> Result<Vec<Version>> {
+    let index = if online {
+        ensure_root(root)?;
+        fetch_index(root, &downloads::client()?)?
+    } else {
+        let path = index_path(root)?;
+        if !path.try_exists()? {
+            return Ok(vec![]);
+        }
+        parse_index(&fs::read(path)?)?
+    };
+    // This is a catalogue filter. The individual manifest is always checked before installing.
+    let mut list = Vec::new();
+    for entry in index.versions {
+        if entry.id == "1.12.2" {
+            break;
+        }
+        if valid_id(&entry.id) && matches!(entry.kind.as_str(), "release" | "snapshot") {
+            list.push(Version {
+                id: entry.id,
+                release: entry.kind == "release",
+            });
+        }
+    }
+    Ok(list)
+}
+
+fn selected(root: &Path, id: &str, client: &Client) -> Result<Entry> {
+    let installed = local_path(root, &format!("metadata/mojang/{}", pin(id)?))?;
+    if installed.is_file() {
+        let e: Entry = serde_json::from_slice(&fs::read(installed)?)?;
+        if e.id != id {
+            return Err("incorrect pinned version".into());
+        }
+        return Ok(e);
+    }
+    let cached = fs::read(index_path(root)?)
+        .ok()
+        .and_then(|b| parse_index(&b).ok());
+    if let Some(entry) = cached.and_then(|idx| idx.versions.into_iter().find(|e| e.id == id)) {
+        return Ok(entry);
+    }
+    fetch_index(root, client)?
+        .versions
+        .into_iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| format!("unknown version {id}").into())
+}
+
+fn json_file(root: &Path, artifact: &Artifact, client: &Client, cancel: &Cancel) -> Result<Value> {
+    let path = local_path(root, &artifact.path)?;
+    if !artifact.url.starts_with("https://piston-meta.mojang.com/") || !artifact.checksum.valid() {
+        return Err("untrusted metadata source".into());
+    }
+    cancel.check()?;
+    let data = if matches_file(&path, &artifact.checksum, None, cancel)? {
+        fs::read(&path)?
+    } else {
+        let data = downloads::get_bytes(client, &artifact.url, MAX_JSON)?;
+        if crate::hash(&data) != artifact.checksum.hex()
+            || (artifact.size > 0 && artifact.size != data.len() as u64)
+        {
+            return Err("catalogue checksum mismatch".into());
+        }
+        fs::create_dir_all(path.parent().ok_or("missing metadata parent")?)?;
+        atomic_write(&path, &data)?;
+        data
+    };
+    Ok(serde_json::from_slice(&data)?)
+}
+
+#[derive(Clone, Debug)]
+pub struct Plan {
+    root: PathBuf,
+    entry: Entry,
+    files: Vec<Artifact>,
+    runtime: Option<Runtime>,
+    pub java_major: u64,
+    pub existing_java: Option<PathBuf>,
+}
+impl Plan {
+    pub fn id(&self) -> &str {
+        &self.entry.id
+    }
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub fn bytes(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+    pub fn files(&self) -> &[Artifact] {
+        &self.files
+    }
+    pub fn needs_java(&self) -> bool {
+        self.runtime.is_some()
+    }
+    pub fn apply(
+        &self,
+        limit_kib: u32,
+        cancel: &Cancel,
+        mut progress: impl FnMut(Progress),
+    ) -> Result<()> {
+        cancel.check()?;
+        let root = &self.root;
+        let _lock = exclusive(&local_path(root, ".lolymc-install.lock")?)?;
+        let client = downloads::client()?;
+        downloads::download(&client, root, &self.files, limit_kib, cancel, |info| {
+            progress(Progress::Download(info))
+        })?;
+        if let Some(runtime) = &self.runtime {
+            progress(Progress::Stage(format!(
+                "Eclipse Temurin {}",
+                self.java_major
+            )));
+            runtime.install(root, cancel)?;
+        }
+        cancel.check()?;
+        let pin = local_path(root, &format!("metadata/mojang/{}", pin(self.id())?))?;
+        fs::create_dir_all(pin.parent().ok_or("invalid pin path")?)?;
+        atomic_write(&pin, &serde_json::to_vec_pretty(&self.entry)?)?;
+        Ok(())
+    }
+}
+
+pub fn prepare(
+    root: &Path,
+    id: &str,
+    choice: &str,
+    cancel: &Cancel,
+    mut progress: impl FnMut(Progress),
+) -> Result<Plan> {
+    cancel.check()?;
+    if !valid_id(id) {
+        return Err("invalid version identifier".into());
+    }
+    let root = std::path::absolute(root)?;
+    ensure_root(&root)?;
+    let client = downloads::client()?;
+    let target = target()?;
+    progress(Progress::Stage(format!("Minecraft {id}")));
+    let entry = selected(&root, id, &client)?;
+    let manifest = Artifact {
+        path: format!("metadata/mojang/{}.json", entry.sha1),
+        url: entry.url.clone(),
+        size: 0,
+        checksum: Checksum::Sha1(entry.sha1.clone()),
+    };
+    let doc = json_file(&root, &manifest, &client, cancel)?;
+    if doc["id"] != entry.id {
+        return Err("unexpected Minecraft version".into());
+    }
+    let major = target.preview(&doc)?.java_major;
+    let index = asset_index(&doc)?;
+    let data = json_file(&root, &index, &client, cancel)?;
+    let artifacts = vanilla_files(&doc, target, &data)?;
+    if artifacts.iter().any(|f| {
+        !f.url.starts_with("https://libraries.minecraft.net/")
+            && !f.url.starts_with("https://piston-data.mojang.com/")
+            && !f
+                .url
+                .starts_with("https://resources.download.minecraft.net/")
+    }) {
+        return Err("unexpected Vanilla source".into());
+    }
+    let mut files = downloads::missing(&root, artifacts, cancel, |done, total| {
+        progress(Progress::Assets(done, total))
+    })?;
+    progress(Progress::Stage(format!("Java {major}")));
+    let (existing_java, runtime) = match java::resolve(&root, choice, major) {
+        Ok(path) => (Some(path), None),
+        Err(_) if choice == "auto" || choice.is_empty() => {
+            cancel.check()?;
+            let runtime = Runtime::lookup(&client, target, major)?;
+            let artifact = &runtime.archive;
+            if !matches_file(
+                &local_path(&root, &artifact.path)?,
+                &artifact.checksum,
+                Some(artifact.size),
+                cancel,
+            )? {
+                files.push(artifact.clone())
+            }
+            (None, Some(runtime))
+        }
+        Err(e) => return Err(e),
+    };
+    cancel.check()?;
+    Ok(Plan {
+        root,
+        entry,
+        files,
+        runtime,
+        java_major: major,
+        existing_java,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn catalogue_and_pins_are_independent() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(versions(root, false).unwrap().is_empty());
+        let meta = root.join("metadata/mojang");
+        fs::create_dir_all(&meta).unwrap();
+        let first = json!({"id":"1.21","type":"release","url":"https://piston-meta.mojang.com/a","sha1":"a".repeat(40)});
+        let mut second = first.clone();
+        second["sha1"] = json!("b".repeat(40));
+        let mut snapshot = second.clone();
+        snapshot["type"] = json!("snapshot");
+        snapshot["id"] = json!("24w10a");
+        let mut old = second.clone();
+        old["id"] = json!("1.12.2");
+        fs::write(
+            meta.join("index.json"),
+            json!({"versions":[snapshot,second,old,first]}).to_string(),
+        )
+        .unwrap();
+        let list = versions(root, false).unwrap();
+        assert_eq!(list.len(), 2);
+        assert!(!list[0].release);
+        assert_eq!(list[1].id, "1.21");
+        let client = downloads::client().unwrap();
+        assert_eq!(
+            selected(root, "1.21", &client).unwrap().sha1,
+            "b".repeat(40)
+        );
+        let plan = Plan {
+            root: root.into(),
+            entry: serde_json::from_value(first).unwrap(),
+            files: vec![],
+            runtime: None,
+            java_major: 21,
+            existing_java: None,
+        };
+        let cancel = Cancel::default();
+        cancel.request();
+        assert!(plan.apply(0, &cancel, |_| {}).is_err());
+        assert!(!is_installed(root, "1.21"));
+        plan.apply(0, &Cancel::default(), |_| {}).unwrap();
+        assert!(is_installed(root, "1.21"));
+        assert_eq!(
+            selected(root, "1.21", &client).unwrap().sha1,
+            "a".repeat(40)
+        );
+        assert!(pin("../1.21").is_err());
+        assert!(pin("CON").is_err());
+    }
+}

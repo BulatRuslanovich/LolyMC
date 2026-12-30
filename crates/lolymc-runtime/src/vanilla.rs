@@ -1,7 +1,8 @@
+use crate::downloads::{local_path, matches_file};
 use crate::{Result, read};
+use lolymc_core::install::Checksum;
 use lolymc_core::{Index, launch::safe_relative, minecraft::Target};
 use serde_json::Value;
-use sha1::{Digest, Sha1};
 use std::{
     fs::File,
     io::{self, Read},
@@ -9,19 +10,27 @@ use std::{
 };
 
 pub fn metadata(dir: &Path, id: &str) -> Result<Value> {
-    let index: Index = serde_json::from_slice(
-        &std::fs::read(dir.join("index.json"))
-            .map_err(|e| format!("{}: {e}", dir.join("index.json").display()))?,
-    )?;
-    let e = index
-        .versions
-        .iter()
-        .find(|e| e.id == id)
-        .ok_or("unknown version")?;
+    let pinned = local_path(dir, &crate::install::pin(id)?)?;
+    let e: lolymc_core::Entry = if pinned.try_exists()? {
+        serde_json::from_slice(&std::fs::read(pinned)?)?
+    } else {
+        let path = local_path(dir, "index.json")?;
+        let index: Index = serde_json::from_slice(
+            &std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+        )?;
+        index
+            .versions
+            .into_iter()
+            .find(|e| e.id == id)
+            .ok_or("unknown version")?
+    };
+    if e.id != id || !valid_hash(&e.sha1) {
+        return Err("invalid cached version".into());
+    }
     let bytes = read(
         None,
         &e.url,
-        &dir.join(format!("{}.json", e.sha1)),
+        &local_path(dir, &format!("{}.json", e.sha1))?,
         Some(&e.sha1),
     )?;
     let doc: Value = serde_json::from_slice(&bytes)?;
@@ -34,17 +43,21 @@ pub fn metadata(dir: &Path, id: &str) -> Result<Value> {
 fn valid_hash(h: &str) -> bool {
     h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit())
 }
-fn verify(path: &Path, h: &str) -> Result<()> {
-    if !valid_hash(h) {
-        return Err("invalid expected file hash".into());
+pub fn index_name(root: &Path, doc: &Value) -> Result<String> {
+    let id = doc["assetIndex"]["id"]
+        .as_str()
+        .filter(|k| lolymc_core::instances::valid_id(k))
+        .ok_or("invalid index id")?;
+    let sha1 = doc["assetIndex"]["sha1"]
+        .as_str()
+        .filter(|h| valid_hash(h))
+        .ok_or("invalid index hash")?;
+    let pinned = format!("{id}-{sha1}");
+    if local_path(root, &format!("assets/indexes/{pinned}.json"))?.is_file() {
+        Ok(pinned)
+    } else {
+        Ok(id.into())
     }
-    let mut file = File::open(path)?;
-    let mut hasher = Sha1::new();
-    io::copy(&mut file, &mut hasher)?;
-    if format!("{:x}", hasher.finalize()) != h {
-        return Err("SHA-1 mismatch".into());
-    }
-    Ok(())
 }
 
 pub fn check_files(root: &Path, target: Target, doc: &Value) -> Result<Vec<String>> {
@@ -92,11 +105,16 @@ pub fn verify_installation(
     let mut errors = Vec::new();
     let mut check = |rel: &str, hash: &str| -> Result<bool> {
         cancel.check()?;
-        if !safe_relative(rel) {
-            return Err("invalid relative file name".into());
+        if !valid_hash(hash) {
+            return Err("invalid hash".into());
         }
-        if let Err(e) = verify(&root.join(rel), hash) {
-            errors.push(format!("{rel}: {e}"));
+        if !matches_file(
+            &local_path(root, rel)?,
+            &Checksum::Sha1(hash.into()),
+            None,
+            cancel,
+        )? {
+            errors.push(format!("{rel}: missing or corrupt"));
             return Ok(false);
         }
         Ok(true)
@@ -114,11 +132,11 @@ pub fn verify_installation(
             artifacts.get(lib.as_str()).ok_or("unknown library")?,
         )?;
     }
+    if let Some(log) = lolymc_core::install::logging(doc)? {
+        check(&log.path, log.checksum.hex())?;
+    }
     let index = &doc["assetIndex"];
-    let path = format!(
-        "assets/indexes/{}.json",
-        index["id"].as_str().ok_or("missing asset id")?
-    );
+    let path = format!("assets/indexes/{}.json", index_name(root, doc)?);
     if check(&path, index["sha1"].as_str().ok_or("missing index hash")?)? {
         let data: Value =
             serde_json::from_reader(io::BufReader::new(File::open(root.join(path))?))?;

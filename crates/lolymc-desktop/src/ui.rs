@@ -1,4 +1,7 @@
-use crate::{App, Change, Msg, Page, art};
+use crate::{
+    App, Change, Msg, Page, art,
+    installer::{Action, size},
+};
 use iced::{
     Alignment, Color, Element, Fill, Font, Theme, border, color, font,
     widget::{
@@ -65,10 +68,32 @@ impl App {
             space::vertical().height(22)
         ]
         .spacing(9);
+        if self.store.is_none() && !self.demo {
+            return container(
+                column![
+                    bold("Не удалось открыть библиотеку", 28),
+                    text(&self.storage_error).color(color!(0xffb388)),
+                    note("Закройте другой экземпляр LolyMC и проверьте доступ к папке данных.")
+                ]
+                .spacing(18),
+            )
+            .padding(40)
+            .width(Fill)
+            .height(Fill)
+            .style(|_| container::background(BASE))
+            .into();
+        }
         if self.page != Page::Welcome {
             for (label, page) in [
                 ("Библиотека", Page::Library),
-                ("Активность", Page::Activity),
+                (
+                    if self.job.is_some() {
+                        "В работе…"
+                    } else {
+                        "Активность"
+                    },
+                    Page::Activity,
+                ),
                 ("Настройки", Page::Settings),
             ] {
                 side = side.push(action(label, Msg::Go(page), self.page == page).width(Fill))
@@ -131,7 +156,7 @@ impl App {
         let mut top = column![
             bold("Активность", 29),
             text(if self.status.is_empty() {
-                "Запусков пока нет"
+                "Здесь появятся загрузки и журнал игры"
             } else {
                 &self.status
             })
@@ -139,6 +164,113 @@ impl App {
         .spacing(16);
         if let Some(value) = self.progress {
             top = top.push(iced::widget::progress_bar(0.0..=1., value))
+        }
+        if !self.installer.transfer.is_empty() {
+            top = top.push(note(&self.installer.transfer));
+        }
+        if let Some(plan) = &self.installer.preview {
+            let count = plan.files().len();
+            let vm = match &plan.existing_java {
+                Some(path) => format!("Java {}    ·    {}", plan.java_major, path.display()),
+                None => format!(
+                    "Установить Eclipse Temurin {} x64 из Adoptium в папку данных",
+                    plan.java_major
+                ),
+            };
+            top = top
+                .push(bold("Minecraft Java Edition", 21))
+                .push(text(format!(
+                    "Vanilla {}    ·    {} файлов    ·    {}",
+                    plan.id(),
+                    count,
+                    size(plan.bytes())
+                )))
+                .push(text(vm).color(MUTED))
+                .push(
+                    text(plan.root().display().to_string())
+                        .size(14)
+                        .color(MUTED),
+                );
+            if self.same_target() {
+                top = top.push(
+                    row![
+                        action(
+                            if count > 0 {
+                                "Скачать и установить"
+                            } else if plan.needs_java() {
+                                "Установить Java"
+                            } else {
+                                "Завершить проверку"
+                            },
+                            Msg::Install(Action::Apply),
+                            true
+                        ),
+                        action("Отмена", Msg::Install(Action::Dismiss), false)
+                    ]
+                    .spacing(10),
+                )
+            } else {
+                top = top
+                    .push(note(
+                        "Сборка или параметры изменились. Подготовьте установку заново.",
+                    ))
+                    .push(action("К сборке", Msg::Install(Action::Dismiss), false));
+            }
+            if count > 0 {
+                const PAGE: usize = 25;
+                let from = self.installer.offset.min(count - 1);
+                let to = (from + PAGE).min(count);
+                let mut controls = row![text(format!(
+                    "Недостающие или повреждённые файлы   {}–{} / {}",
+                    from + 1,
+                    to,
+                    count
+                ))]
+                .align_y(Alignment::Center)
+                .spacing(8);
+                if from > 0 {
+                    controls = controls.push(action(
+                        "Назад",
+                        Msg::Install(Action::Files(from.saturating_sub(PAGE))),
+                        false,
+                    ))
+                }
+                if to < count {
+                    controls =
+                        controls.push(action("Далее", Msg::Install(Action::Files(to)), false))
+                }
+                top = top.push(controls);
+                for file in &plan.files()[from..to] {
+                    top = top.push(
+                        row![note(&file.path).width(Fill), text(size(file.size)).size(14)]
+                            .spacing(12),
+                    );
+                }
+            } else {
+                top = top.push(note("Все необходимые файлы уже на диске."));
+            }
+        } else if self.job.is_none() && self.installer.target.is_some() {
+            if self.same_target() {
+                let mut controls =
+                    row![action("К сборке", Msg::Go(Page::Details), false)].spacing(10);
+                if self.installer.complete {
+                    controls = controls.push(action("Играть", Msg::Play, true))
+                } else {
+                    controls = controls.push(action(
+                        "Проверить файлы",
+                        Msg::Install(Action::Prepare),
+                        false,
+                    ))
+                }
+                top = top.push(controls);
+            } else if let Some(index) = self.data.instances.iter().position(|it| {
+                self.installer
+                    .target
+                    .as_ref()
+                    .is_some_and(|t| t.id == it.id)
+            }) {
+                top = top.push(action("Открыть сборку", Msg::Select(index), false))
+            }
         }
         if self.job.is_some() && !self.running {
             top = top.push(action("Отменить", Msg::Cancel, false))
@@ -188,11 +320,51 @@ impl App {
                 .push(text("Название"))
                 .push(input("Например, Мой мир", &f.name, Change::Name));
             if self.page == Page::Create {
-                form = form.push(text("Версия Minecraft")).push(input(
-                    "Например, 26.3",
+                form = form.push(text("Версия Minecraft"));
+                let mut selection = row![input(
+                    "Введите версию, например 1.21.1",
                     &f.version,
-                    Change::Version,
-                ));
+                    Change::Version
+                )]
+                .spacing(10)
+                .align_y(Alignment::Center);
+                if !self.installer.versions.is_empty() {
+                    let opts = self
+                        .installer
+                        .versions
+                        .iter()
+                        .filter(|v| v.release || self.installer.snapshots)
+                        .map(|v| v.id.clone())
+                        .collect::<Vec<_>>();
+                    selection = selection.push(
+                        pick_list(opts, None::<String>, |v| Msg::Edit(Change::Version(v)))
+                            .placeholder("Из списка")
+                            .padding(11),
+                    );
+                }
+                if !self.demo {
+                    selection = if self.installer.loading {
+                        selection.push(note("Загрузка…"))
+                    } else {
+                        selection.push(action(
+                            if self.installer.versions.is_empty() {
+                                "Получить версии"
+                            } else {
+                                "Обновить список"
+                            },
+                            Msg::Install(Action::Refresh),
+                            false,
+                        ))
+                    };
+                }
+                form = form.push(selection);
+                if !self.installer.versions.is_empty() {
+                    form = form.push(
+                        iced::widget::checkbox(self.installer.snapshots)
+                            .label("Показывать снапшоты")
+                            .on_toggle(|v| Msg::Install(Action::Snapshots(v))),
+                    );
+                }
             }
             form = form.push(input("Группа (необязательно)", &f.group, Change::Group));
         }
@@ -215,6 +387,13 @@ impl App {
                 if self.page == Page::Create {
                     form = form.push(input("Другая папка данных", &f.root, Change::Root))
                 }
+            }
+            if global {
+                form = form.push(text("Скорость загрузки, КиБ/с")).push(input(
+                    "0 — без ограничения",
+                    &f.limit,
+                    Change::Limit,
+                ));
             }
             form = form
                 .push(text("Java x64"))
@@ -250,20 +429,30 @@ impl App {
     fn library(&self) -> Element<'_, Msg> {
         if self.data.instances.is_empty() {
             return column![
- bold("Библиотека",28),
- scene(0,208),
- bold("Добавьте первую сборку",24),
- note("Подключите установленную Minecraft Java Edition. Моды и загрузки появятся позже."),
- row![action("Добавить Vanilla",Msg::Go(Page::Create),true),action("Настройки запуска",Msg::Go(Page::Settings),false)].spacing(10)
- ].spacing(20).into();
+                bold("Библиотека", 28),
+                scene(0, 208),
+                bold("Добавьте первую сборку", 24),
+                note("Выберите версию Minecraft, проверьте размер загрузки и установите игру."),
+                row![
+                    action("Добавить Vanilla", Msg::Go(Page::Create), true),
+                    action("Настройки запуска", Msg::Go(Page::Settings), false)
+                ]
+                .spacing(10)
+            ]
+            .spacing(20)
+            .into();
         }
         let item = &self.data.instances[self.selected()];
         let cta = if self.demo {
             action("Открыть сборку", Msg::Select(self.selected()), true)
         } else if self.job.is_some() {
             action("Активность", Msg::Go(Page::Activity), true)
-        } else {
+        } else if self.installer.preview.is_some() && self.same_target() {
+            action("К установке", Msg::Go(Page::Activity), true)
+        } else if self.installed(item) {
             action("Играть", Msg::Play, true)
+        } else {
+            action("Установить", Msg::Install(Action::Prepare), true)
         };
         let hero = stack![
             scene(self.selected(), 208),
@@ -299,7 +488,7 @@ impl App {
             row![
                 bold("Библиотека", 28),
                 space::horizontal(),
-                action("Обновить", Msg::Rescan, false),
+                action("Найти на диске", Msg::Rescan, false),
                 space::horizontal().width(10),
                 action("+   Добавить сборку", Msg::Go(Page::Create), true)
             ]
@@ -465,7 +654,24 @@ impl App {
             if self.job.is_some() {
                 col = col.push(action("Активность", Msg::Go(Page::Activity), true))
             } else {
-                col = col.push(action("Играть", Msg::Play, true))
+                if self.installer.preview.is_some() && self.same_target() {
+                    col = col.push(action("К установке", Msg::Go(Page::Activity), true));
+                } else if self.installed(it) {
+                    col = col.push(
+                        row![
+                            action("Играть", Msg::Play, true),
+                            action(
+                                "Проверить и восстановить",
+                                Msg::Install(Action::Prepare),
+                                false
+                            )
+                        ]
+                        .spacing(10),
+                    );
+                } else {
+                    col=col.push(note("Сначала проверим файлы и подберём Java. Перед загрузкой вы увидите размер и список изменений."))
+                        .push(action("Подготовить установку",Msg::Install(Action::Prepare),true));
+                }
             }
         }
         col.into()

@@ -38,6 +38,8 @@ impl Cancel {
 pub enum Progress {
     Assets(usize, usize),
     Running,
+    Stage(String),
+    Download(crate::downloads::Transfer),
     Log(String),
 }
 pub fn target() -> Result<Target> {
@@ -59,7 +61,9 @@ pub fn launch(mode: &str, id: &str, root: &str, java: &str, name: &str) -> Resul
     };
     // Keep CLI compatibility with the prototype's audit command.
     let metadata_dir = Path::new(root).join("metadata/mojang");
-    let source = if metadata_dir.join("index.json").is_file() {
+    let source = if metadata_dir.join("index.json").is_file()
+        || metadata_dir.join(crate::install::pin(id)?).is_file()
+    {
         metadata_dir
     } else {
         ".cache/mojang".into()
@@ -101,6 +105,7 @@ pub fn launch_from(
     let major = target.preview(&doc)?.java_major;
     let exe = java::resolve(&root, &settings.java, major)?;
     let native = tempfile::Builder::new().prefix("lolymc-").tempdir()?;
+    let index_name = crate::vanilla::index_name(&root, &doc)?;
     let mut plan = target.launch_for(
         &doc,
         Settings {
@@ -113,7 +118,7 @@ pub fn launch_from(
             instance: Some(&entry.id),
             memory_mib: Some(settings.memory_mib),
             extra_jvm: &settings.jvm,
-            asset_index: None,
+            asset_index: Some(&index_name),
         },
     )?;
     let errors =
@@ -135,7 +140,7 @@ pub fn launch_from(
     }
     let dir = instance_dir(&root, entry)?;
     std::fs::create_dir_all(&dir)?;
-    let _guard = exclusive(&dir.join(".lolymc.lock"))?;
+    let _guard = exclusive(&crate::downloads::local_path(&dir, ".lolymc.lock")?)?;
     let mut command = java::command(&exe);
     if mode == "dry-run" {
         if major < 9 {

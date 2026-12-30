@@ -16,6 +16,7 @@ pub enum Change {
     Root(String),
     Java(String),
     Memory(String),
+    Limit(String),
     Profile(String),
     Jvm(String),
     Advanced,
@@ -28,6 +29,7 @@ pub struct Form {
     pub root: String,
     pub java: String,
     pub memory: String,
+    pub limit: String,
     pub profile: String,
     pub jvm: String,
     pub advanced: bool,
@@ -53,6 +55,7 @@ impl Form {
             Change::Root(v) => self.root = v,
             Change::Java(v) => self.java = v,
             Change::Memory(v) => self.memory = v,
+            Change::Limit(v) => self.limit = v,
             Change::Profile(v) => self.profile = v,
             Change::Jvm(v) => self.jvm = v,
             Change::Advanced => self.advanced = !self.advanced,
@@ -73,6 +76,7 @@ impl Form {
             profile: item.overrides.profile.clone(),
             jvm: item.overrides.jvm.join(" "),
             advanced: true,
+            limit: String::new(),
         }
     }
     pub fn from_library(data: &Library) -> Self {
@@ -81,6 +85,7 @@ impl Form {
             root: data.root.clone(),
             java: data.java.clone(),
             memory: data.memory_mib.to_string(),
+            limit: data.limit_kib.to_string(),
             jvm: data.jvm.join(" "),
             ..Default::default()
         }
@@ -150,6 +155,11 @@ impl Form {
             s => s.into(),
         };
         next.memory_mib = self.memory_limit()?;
+        next.limit_kib = self
+            .limit
+            .trim()
+            .parse()
+            .map_err(|_| "Укажите целое число КиБ/с или 0")?;
         next.jvm = options(&self.jvm);
         next.validate()?;
         Ok(next)

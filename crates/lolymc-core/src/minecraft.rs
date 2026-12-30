@@ -4,7 +4,7 @@ use serde_json::Value;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     WindowsX64,
     LinuxX64,

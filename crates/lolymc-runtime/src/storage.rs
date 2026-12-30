@@ -1,4 +1,7 @@
-use crate::Result;
+use crate::{
+    Result,
+    downloads::{is_link, local_path},
+};
 pub use lolymc_core::instances::Entry;
 use lolymc_core::instances::{DEFAULT_MEMORY, LaunchSettings, validate_memory};
 use serde::{Deserialize, Serialize};
@@ -19,6 +22,8 @@ pub struct Library {
     pub java: String,
     pub nick: String,
     pub compact: bool,
+    #[serde(default)]
+    pub limit_kib: u32,
     pub selected: Option<String>,
     pub instances: Vec<Entry>,
     #[serde(default)]
@@ -39,6 +44,7 @@ impl Library {
             java: "auto".into(),
             nick: "Steve".into(),
             compact: false,
+            limit_kib: 0,
             selected: None,
             instances: Vec::new(),
             profiles: vec!["Steve".into()],
@@ -209,13 +215,7 @@ fn portable_entry(entry: &Entry) -> Entry {
 
 pub fn instance_dir(root: &Path, entry: &Entry) -> Result<PathBuf> {
     entry.validate()?;
-    let dir = root.join("instances").join(&entry.id);
-    for path in [root.join("instances"), dir.clone()] {
-        if path.try_exists()? && path.symlink_metadata()?.file_type().is_symlink() {
-            return Err(format!("linked instance directory: {}", path.display()).into());
-        }
-    }
-    Ok(dir)
+    local_path(root, &format!("instances/{}", entry.id))
 }
 pub fn write_record(root: &Path, entry: &Entry) -> Result<()> {
     if !root.is_absolute() {
@@ -223,7 +223,7 @@ pub fn write_record(root: &Path, entry: &Entry) -> Result<()> {
     }
     let dir = instance_dir(root, entry)?;
     fs::create_dir_all(&dir)?;
-    let path = dir.join(RECORD);
+    let path = local_path(&dir, RECORD)?;
     if path.try_exists()? {
         let old = read_record(&dir)?;
         if entry.id != old.id {
@@ -237,7 +237,7 @@ pub fn write_record(root: &Path, entry: &Entry) -> Result<()> {
     atomic_write(&path, toml::to_string_pretty(&record)?.as_bytes())
 }
 fn read_record(dir: &Path) -> Result<Entry> {
-    let path = dir.join(RECORD);
+    let path = local_path(dir, RECORD)?;
     let metadata = path.symlink_metadata()?;
     if !metadata.is_file() || metadata.len() > 1024 * 1024 {
         return Err("invalid instance metadata".into());
@@ -253,16 +253,16 @@ fn read_record(dir: &Path) -> Result<Entry> {
 pub fn discover(root: &Path) -> Result<(Vec<Entry>, Vec<String>)> {
     let mut items = Vec::new();
     let mut warnings = Vec::new();
-    let parent = root.join("instances");
+    let parent = local_path(root, "instances")?;
     if !parent.try_exists()? {
         return Ok((items, warnings));
     }
-    if parent.symlink_metadata()?.file_type().is_symlink() {
-        return Err("linked instances folder".into());
-    }
     for child in fs::read_dir(parent)? {
         let child = child?;
-        if child.file_type()?.is_dir() && child.path().join(RECORD).is_file() {
+        if child.file_type()?.is_dir()
+            && !is_link(&child.path().symlink_metadata()?)
+            && child.path().join(RECORD).is_file()
+        {
             match read_record(&child.path()) {
                 Ok(item) => items.push(item),
                 Err(err) => warnings.push(format!("{}: {err}", child.path().display())),

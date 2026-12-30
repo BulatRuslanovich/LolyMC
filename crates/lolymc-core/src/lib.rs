@@ -5,7 +5,7 @@ use serde_json::Value;
 pub struct Index {
     pub versions: Vec<Entry>,
 }
-#[derive(Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Entry {
     pub id: String,
     #[serde(rename = "type")]
@@ -58,6 +58,7 @@ pub fn assess(doc: &Value) -> Assessment {
         reason,
     }
 }
+pub mod install;
 pub mod instances;
 pub mod launch;
 pub mod minecraft;
