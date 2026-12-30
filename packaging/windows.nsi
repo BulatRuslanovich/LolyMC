@@ -89,6 +89,8 @@ FunctionEnd
 !macroend
 
 Section
+    ; A missing InstallLocation is expected on first install.
+    ClearErrors
     SetOutPath "$INSTDIR"
     IfErrors failed
     GetTempFileName $R0 "$INSTDIR"
@@ -131,6 +133,7 @@ SectionEnd
 Section "Uninstall"
     SetShellVarContext current
     SetRegView 64
+    ClearErrors
     ; Delete only our own exact filenames. No recursive removal and no reboot deletion.
     Delete "$INSTDIR\${BIN}"
     IfErrors failed
