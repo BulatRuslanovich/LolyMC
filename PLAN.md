@@ -77,7 +77,23 @@ Start with these dimensions in logical pixels. Adjust them after checking real t
 
 - [ ] In `ui.rs`, replace the built-in scene's stretched `ContentFit::Fill` with proportional cropping. Keep the tower and circular sun visible using an artwork focal point or a separate wide composition. Match the image and overlay clipping at all four corners. Test custom covers from `visuals.rs` too.
 - [ ] Use a near-black background, slightly lighter panels and lavender for the main action. Distinguish selection with an outline and marker. Give hover, focus, busy, error and disabled states distinct treatments. Target 4.5:1 text contrast and 3:1 for control boundaries and focus rings.
-- [ ] Replace character-count truncation with available-width layout. Keep version and loader readable, expose full names on hover and focus, and test Russian and English labels. Avoid animated backgrounds and blur. Limit optional transitions to 100–150 ms and respect reduced motion.
+- [ ] Replace character-count truncation with available-width layout. Keep version and loader readable, expose full names on hover and focus, and test Russian and English labels. Avoid animated backgrounds and blur.
+
+#### Typography and icons
+
+- [ ] Bundle a licensed UI font with Latin and Cyrillic coverage and real Regular, Medium and Semibold weights. Define shared text styles and a monospace style for logs. Include license notices and test fallback glyphs offline.
+- [ ] Use one vector icon set for controls with consistent stroke, padding and alignment at 16, 20 and 24 px. Give icon-only buttons accessible names, tooltips and visible keyboard focus. Keep project artwork separate.
+
+#### Microinteractions
+
+- [ ] Use 100 ms color transitions for hover and press, 120 ms for switches and 150 ms fades for panels and cover changes. Show keyboard focus immediately. Never delay input or move surrounding controls.
+- [ ] Reverse interrupted transitions from their current state. Stop redraws when idle or minimized. Respect reduced motion and provide an option to disable animations. Keep status text visible without motion.
+
+#### Loading and feedback
+
+- [ ] After 200 ms, show static skeletons matching the final rows, cards and image sizes. Keep existing content visible during refresh. Preserve focus and scroll position as results arrive.
+- [ ] Cover first run, empty lists, no matches, missing images, offline mode, progress, cancellation, success and failure across the library, catalog and details. Give each state a clear next action where needed.
+- [ ] Show recovery actions for failed installs and game crashes. Identify the affected instance before deletion or restore. Confirm completion and offer undo only when supported.
 
 ### 4. Make actions predictable
 
@@ -114,6 +130,8 @@ The current `library()` switches to Activity for any active job. Resolve the vis
 
 ### 7. Verify before merging
 
+- [ ] On Windows and Linux, compare English and Russian text and icons at each test scale. Simulate fast, slow and failed loads. Check for flashing placeholders, layout shifts and missing feedback with animation disabled.
+
 - [ ] Test 0, 1, 2, 24, 25 and 500 instances plus 1,000 mods. Include long names, missing covers, offline mode, concurrent activity, cancellation and errors. Check 920 × 620, 1160 × 760, 1862 × 677 and maximized windows at 100%, 125%, 150% and 200% where supported.
 - [ ] Add tests for action selection, width thresholds, filter invalidation and focus restoration. Compare screenshots for clipped text, uneven corners, stretched art and layout shifts. Verify the selected instance launches once.
 - [ ] On a 60 Hz display, target 60 fps during 30 seconds of scrolling, p95 frame interval ≤ 20 ms, no UI stalls over 100 ms and p95 input-to-visible feedback ≤ 100 ms. Repeat three times during downloads and at rest. Check memory after ten page cycles and apply the startup and idle budgets below.
@@ -140,5 +158,6 @@ Use isolated libraries. Follow the [contributor checks](CONTRIBUTING.md) and rec
 | 2026-12-31 | Consolidated documentation in English and checked local links. No new desktop tests on Windows or Linux. |
 | 2026-12-31 | Reviewed the library screenshot and Iced source. Added the UI redesign and measurement plan. Windows and Linux benchmarks remain pending. |
 | 2026-12-31 | Planned native mod icons and formatted descriptions. Windows and Linux UI tests are pending implementation. |
+| 2026-12-31 | Added font, icon, motion and loading requirements. Windows and Linux checks await implementation. |
 
 Update the handoff, checkboxes and journal after each session.
