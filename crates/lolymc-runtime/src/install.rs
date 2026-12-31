@@ -145,7 +145,57 @@ pub struct Plan {
     pub java_major: u64,
     pub existing_java: Option<PathBuf>,
 }
+/// Probe each existing destination directory once, without creating the game tree.
+fn check_destinations<'a>(
+    root: &Path,
+    paths: impl IntoIterator<Item = &'a str>,
+    cancel: &Cancel,
+) -> Result<()> {
+    let mut checked = std::collections::HashSet::new();
+    for rel in paths {
+        cancel.check()?;
+        let path = local_path(root, rel)?;
+        if path.try_exists()? && !path.is_file() {
+            return Err(format!("expected a file at {}", path.display()).into());
+        }
+        let mut dir = path.parent().ok_or("missing installation directory")?;
+        while !dir.try_exists()? {
+            dir = dir.parent().ok_or("missing installation root")?;
+        }
+        if checked.insert(dir.to_owned()) {
+            tempfile::Builder::new()
+                .prefix(".lolymc-write-")
+                .tempfile_in(dir)
+                .and_then(|probe| probe.close())
+                .map_err(|e| format!("cannot write to {}: {e}", dir.display()))?;
+        }
+    }
+    Ok(())
+}
+
 impl Plan {
+    fn preflight(&self, cancel: &Cancel) -> Result<()> {
+        downloads::check_space(&self.files, fs2::available_space(&self.root)?)?;
+        let mut extra = vec![format!("metadata/mojang/{}", pin(self.id())?)];
+        if !self.files.is_empty() {
+            extra.push(".lolymc-parts/write.lock".into());
+        }
+        if let Some(loader) = self.loader() {
+            extra.push(loader.pin(self.id())?);
+        }
+        if self.needs_java() {
+            extra.push("runtime/.lolymc-probe".into());
+        }
+        check_destinations(
+            &self.root,
+            extra
+                .iter()
+                .map(String::as_str)
+                .chain(self.files.iter().map(|file| file.path.as_str())),
+            cancel,
+        )
+    }
+
     pub fn id(&self) -> &str {
         &self.entry.id
     }
@@ -179,6 +229,7 @@ impl Plan {
         cancel.check()?;
         let root = &self.root;
         let _lock = exclusive(&local_path(root, ".lolymc-install.lock")?)?;
+        self.preflight(cancel)?;
         let client = downloads::client()?;
         downloads::download(&client, root, &self.files, limit_kib, cancel, |info| {
             progress(Progress::Download(info))
@@ -310,7 +361,7 @@ pub fn prepare_for(
         Err(e) => return Err(e),
     };
     cancel.check()?;
-    Ok(Plan {
+    let plan = Plan {
         root,
         entry,
         files,
@@ -318,13 +369,48 @@ pub fn prepare_for(
         loader,
         java_major: major,
         existing_java,
-    })
+    };
+    plan.preflight(cancel)?;
+    Ok(plan)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn preflight_does_not_create_outputs_or_replace_conflicting_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let cancel = Cancel::default();
+        check_destinations(root, ["libraries/sub/test.jar", "assets/a"], &cancel).unwrap();
+        assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+        fs::write(root.join("libraries"), b"keep").unwrap();
+        assert!(check_destinations(root, ["libraries/test.jar"], &cancel).is_err());
+        assert_eq!(fs::read(root.join("libraries")).unwrap(), b"keep");
+        fs::create_dir(root.join("directory.jar")).unwrap();
+        assert!(check_destinations(root, ["directory.jar"], &cancel).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preflight_detects_denied_destination_for_regular_users() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let dir = root.join("libraries");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        // Privileged containers may still be allowed to write here.
+        if tempfile::tempfile_in(&dir).is_err() {
+            let error =
+                check_destinations(root, ["libraries/sub/a.jar"], &Cancel::default()).unwrap_err();
+            assert!(error.to_string().contains("cannot write to"));
+        }
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        check_destinations(root, ["libraries/sub/a.jar"], &Cancel::default()).unwrap();
+    }
+
     #[test]
     fn catalogue_and_pins_are_independent() {
         let dir = tempfile::tempdir().unwrap();

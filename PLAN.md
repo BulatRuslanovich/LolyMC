@@ -6,6 +6,7 @@
 |---|---|
 | Active stages | 02 — library redesign, 03 — reliability and 11 — release testing |
 | Build | `0.0.2-dev` on `master`. Local, unsigned, unpublished. |
+| Reliability | See [installation and offline checks](#installation-and-offline-checks) for results by platform. |
 | Next | Capture the [UI baseline](#interface-redesign) and prototype the single-instance layout. Keep the release checks scheduled. Test the [installer](docs/packaging.md) on clean Windows, including upgrade and rollback. Then finish localization and themes. |
 | Release blockers | Name clearance, project license, third-party notices and platform testing |
 | External dependency | Confirm [CurseForge API](https://docs.curseforge.com/rest-api/) access for a standalone desktop client. Keep manual import available. |
@@ -31,11 +32,11 @@ Before launch, resolve the profile, Java, game and loader. Show downloads, disk 
 
 Checked items describe implemented work. Remaining acceptance tests follow below.
 
-- [ ] **00 · Project identity** — Recheck name, domains and trademarks. Review [Minecraft usage guidelines](https://www.minecraft.net/en-us/usage-guidelines), code provenance and the proposed GPL-3.0-only license.
+- [ ] **00 · Project identity** — Check trademarks and recheck domain availability before registration. Review [Minecraft usage guidelines](https://www.minecraft.net/en-us/usage-guidelines), code provenance and the proposed GPL-3.0-only license.
 - [x] **01 · Launch prototype** — Resolve manifests and preview launch arguments for [seven Vanilla versions](docs/audit.md).
 - [x] **02 · Interface prototype** — Build the native library, original logo, demo and compact view.
 - [ ] **02 · Redesign** — Complete the [interface redesign](#interface-redesign), including [mod details](#5-mod-icons-and-descriptions), and verify both platforms.
-- [ ] **03 · Application** — Finish permissions and space checks, concurrent write protection, recovery journals, themes, localization and error handling.
+- [ ] **03 · Application** — Finish concurrent write protection, recovery journals, themes, localization and error handling.
 - [x] **04 · Library** — Save profiles, avatars, covers and per-instance settings.
 - [x] **05 · Vanilla** — Install, detect Java, repair files and launch offline.
 - [x] **06 · Loaders** — Pin Fabric, Quilt, Forge and NeoForge versions.
@@ -46,6 +47,15 @@ Checked items describe implemented work. Remaining acceptance tests follow below
 - [x] **10 · Migration** — Copy PolyMC and Prism instances, move data and preserve originals.
 - [x] **11 · Preparation** — Build local packages and publish one English documentation set in the repository.
 - [ ] **11 · Release** — Complete acceptance tests, verify notices, document signing status and publish checksums. Make update checks optional.
+
+## Installation and offline checks
+
+- [x] **Disk space** — Check the total declared download size during preview and again before installation. An 8 MiB Linux test volume rejected a 196,922,199-byte install before downloads started. Extraction and third-party processor output can require additional space.
+- [x] **Folder access** — Probe the nearest existing parent of each destination with a temporary file before downloading. Reject conflicting paths without overwriting them. Verified denial and recovery as an unprivileged Linux user. Windows ACL tests remain open.
+- [x] **Original screenshots** — Windows Photos and Linux ImageMagick via GIO under Xvfb opened the original 800 × 450 PNG with a Cyrillic file name. The file remained unchanged. Repeat with `cargo test --locked -p lolymc-runtime --test worlds open_original_screenshot -- --ignored` in a desktop session.
+- [x] **Offline startup** — The CLI launched cached Vanilla 1.21.1 to the welcome screen in Linux Xvfb with Docker networking disabled. The fixture uses reduced assets. Full gameplay and offline Windows startup remain unverified.
+- [x] **Locked files** — A Windows sharing violation preserved the old JAR. After unlocking it, retry reused the verified download. Linux also passed the cross-process world lock test.
+- [x] **Name and domains** — On 31 December 2026, [GitHub](https://api.github.com/search/repositories?q=lolymc+in:name) returned only this repository. [crates.io](https://crates.io/api/v1/crates?q=lolymc) returned no matches. Verisign RDAP returned HTTP 404 for [lolymc.com](https://rdap.verisign.com/com/v1/domain/lolymc.com) and [lolymc.net](https://rdap.verisign.com/net/v1/domain/lolymc.net). Registration and trademark clearance remain open.
 
 ## Interface redesign
 
@@ -144,7 +154,7 @@ Use isolated libraries. Follow the [contributor checks](CONTRIBUTING.md) and rec
 
 - **Windows** — Native installer upgrade, rollback and removal with preserved saves. Verify portable mode on a removable drive.
 - **Linux** — Native AppImage with FUSE, persistent XDG paths and interactive X11 and Wayland sessions.
-- **Both** — Repeat full game and loader tests after the ZIP update. Exercise offline launch, interrupted transfers, low disk space, locked files, backup recovery and opening original screenshots.
+- **Both** — Repeat full game and loader tests after the ZIP update. Verify full offline gameplay, interrupted transfers, disk exhaustion during extraction and backup recovery.
 - **Interface** — Test 0, 1 and 500 instances, 1,000 mods, long names, keyboard navigation, 100–200% scaling and software rendering.
 - **Performance** — Measure release builds on the same SSD and library. Target 1.5 s cold start, 700 ms warm start, under 0.5% CPU after 60 s idle, at most 100 MB RAM, 60 fps and 50 MB installed excluding game, Java and caches. Record time to Java separately.
 
@@ -159,5 +169,6 @@ Use isolated libraries. Follow the [contributor checks](CONTRIBUTING.md) and rec
 | 2026-12-31 | Reviewed the library screenshot and Iced source. Added the UI redesign and measurement plan. Windows and Linux benchmarks remain pending. |
 | 2026-12-31 | Planned native mod icons and formatted descriptions. Windows and Linux UI tests are pending implementation. |
 | 2026-12-31 | Added font, icon, motion and loading requirements. Windows and Linux checks await implementation. |
+| 2026-12-31 | Added install preflight checks. Windows passed 99 runtime tests and Clippy. Linux passed 43 runtime library and world tests. Tested original image opening separately on both platforms. See [check results](#installation-and-offline-checks). |
 
 Update the handoff, checkboxes and journal after each session.

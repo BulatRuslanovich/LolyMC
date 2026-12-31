@@ -428,6 +428,17 @@ impl Queue<'_> {
     }
 }
 
+pub(crate) fn check_space(files: &[Artifact], available: u64) -> Result<u64> {
+    let required = files
+        .iter()
+        .try_fold(0u64, |sum, f| sum.checked_add(f.size))
+        .ok_or("size overflow")?;
+    if available < required {
+        return Err(format!("insufficient free disk space: downloads require {required} bytes, {available} available").into());
+    }
+    Ok(required)
+}
+
 /// Only install into managed paths. A failed transfer never replaces the previous file.
 pub fn download(
     client: &Client,
@@ -452,13 +463,7 @@ pub fn download(
             return Err(format!("invalid source or duplicate path: {}", file.path).into());
         }
     }
-    let total_bytes = files
-        .iter()
-        .try_fold(0u64, |sum, f| sum.checked_add(f.size))
-        .ok_or("size overflow")?;
-    if fs2::available_space(root)? < total_bytes {
-        return Err("insufficient free disk space".into());
-    }
+    let total_bytes = check_space(files, fs2::available_space(root)?)?;
     let queue = Queue {
         root,
         client,
@@ -672,6 +677,53 @@ mod tests {
     fn failed_retries_preserve_previous_file() {
         run(vec![BAD, BAD, BAD], b"", false);
     }
+    #[test]
+    fn disk_budget_checks_whole_queue_and_overflow() {
+        let mut files = vec![example(String::new()); 2];
+        assert_eq!(check_space(&files, 12).unwrap(), 12);
+        assert!(
+            check_space(&files, 11)
+                .unwrap_err()
+                .to_string()
+                .contains("12 bytes, 11 available")
+        );
+        files[0].size = u64::MAX;
+        assert!(check_space(&files, u64::MAX).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_target_survives_download_and_can_be_retried() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let target = root.join("test.jar");
+        fs::write(&target, b"old").unwrap();
+        let lock = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&target)
+            .unwrap();
+        let files = [example("https://libraries.minecraft.net/test.jar".into())];
+        let parts = root.join(".lolymc-parts");
+        fs::create_dir(&parts).unwrap();
+        let part = parts.join(format!(
+            "{}-{}.part",
+            files[0].checksum.hex(),
+            crate::hash(b"test.jar")
+        ));
+        fs::write(&part, b"abcdef").unwrap();
+        let client = Client::builder().no_proxy().build().unwrap();
+        let cancel = Cancel::default();
+        assert!(download(&client, root, &files, 0, &cancel, |_| {}).is_err());
+        assert_eq!(fs::read(&part).unwrap(), b"abcdef");
+        drop(lock);
+        assert_eq!(fs::read(&target).unwrap(), b"old");
+        // Reuse the verified part without a network request.
+        download(&client, root, &files, 0, &Cancel::default(), |_| {}).unwrap();
+        assert_eq!(fs::read(target).unwrap(), b"abcdef");
+    }
+
     #[test]
     fn invalid_or_cancelled_queue_cannot_start() {
         let temp = tempfile::tempdir().unwrap();

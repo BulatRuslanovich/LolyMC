@@ -20,6 +20,25 @@ struct Fixture {
     world: PathBuf,
     copies: PathBuf,
 }
+#[test]
+#[ignore = "opens a synthetic screenshot in the system viewer"]
+fn open_original_screenshot() {
+    let f = Fixture::new();
+    let dir = f.instance.join("screenshots");
+    fs::create_dir(&dir).unwrap();
+    let name = "LolyMC QA оригинал.png";
+    let path = dir.join(name);
+    image::RgbImage::from_pixel(800, 450, image::Rgb([147, 112, 219]))
+        .save(&path)
+        .unwrap();
+    let before = fs::read(&path).unwrap();
+    let target = Location::Picture(Picture::Screenshot(name.into()));
+    f.vault.open(&target).unwrap();
+    // The external viewer needs time to read the temporary original.
+    std::thread::sleep(std::time::Duration::from_secs(8));
+    assert_eq!(fs::read(path).unwrap(), before);
+}
+
 impl Fixture {
     fn new() -> Self {
         let temp = tempdir().unwrap();
