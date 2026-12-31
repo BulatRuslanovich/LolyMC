@@ -1,6 +1,21 @@
-# Build local packages
+# Build and release LolyMC
 
-The current development builds are unsigned. Use an isolated library for testing. Keep credentials, settings, worlds, game files and caches outside the distribution.
+## GitHub Actions
+
+[Check](../.github/workflows/check.yml) tests pull requests and pushes on Windows and Linux. Every push also builds two downloadable artifacts. Under **Actions → Check**, open the run for your commit and scroll to **Artifacts**.
+
+| Artifact | Contents |
+|---|---|
+| `LolyMC-Windows-x64` | MSVC installer, portable ZIP with `lolymc-desktop.exe`, SHA-256 manifest |
+| `LolyMC-Linux-x64` | AppImage built on Debian 12, SHA-256 manifest |
+
+Set the version once in `[workspace.package]` in the root Cargo manifest and update the lockfile. Add release notes under `docs/releases/v<version>.md` or use generated notes. Push a matching `v<version>` tag on the tested commit. The release job waits for the checks and both builds, verifies their manifests and adds a source archive from the checked-out commit. Only the release job has write permission.
+
+The approved `v1.0.0` tag publishes after the assets have been uploaded. Later tags create drafts for review. Download the assets and verify `sha256sum --check SHA256SUMS` before promoting a draft.
+
+## Local packages
+
+The current builds are unsigned. Use an isolated library for testing. Keep credentials, settings, worlds, game files and caches outside the distribution.
 
 ## Build the executables
 
@@ -37,7 +52,7 @@ cargo run --locked -p lolymc-runtime --example package -- \
 For a release, prepare the matching source archive from the same clean revision used for both builds. Include the lockfile, licenses, assets and packaging scripts. Replace the example version with the desktop version.
 
 ~~~sh
-version=0.0.2-dev
+version=1.0.0
 git archive --format=tar.gz --prefix="LolyMC-$version/" \
   -o "target/dist/candidate/LolyMC-$version-source.tar.gz" HEAD
 (cd target/dist/candidate && sha256sum LolyMC-* > SHA256SUMS && sha256sum -c SHA256SUMS)

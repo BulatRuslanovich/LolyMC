@@ -22,7 +22,7 @@ cargo run --locked -p lolymc-runtime --example package -- \\
 
 Choose one or both targets. Default destination: target/dist/<desktop version>.
 See docs/packaging.md for the required tools, runtime license and checksums.";
-const DESKTOP: &str = include_str!("../crates/lolymc-desktop/Cargo.toml");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const STATUS: &str = include_str!("NOTICE.txt");
 
 #[derive(Default, Debug)]
@@ -80,21 +80,6 @@ impl Options {
         }
         Ok(options)
     }
-}
-
-fn desktop_version() -> Result<String> {
-    let manifest = toml::from_str::<toml::Value>(DESKTOP)?;
-    let version = manifest["package"]["version"]
-        .as_str()
-        .ok_or("Missing desktop version")?;
-    if !version.starts_with(|c: char| c.is_ascii_digit())
-        || !version
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
-    {
-        return Err("Unsupported desktop version".into());
-    }
-    Ok(version.to_owned())
 }
 
 fn notices(path: Option<&Path>) -> Result<String> {
@@ -231,16 +216,15 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let opts = Options::parse(env::args_os().skip(1))?;
-    let version = desktop_version()?;
     let out = opts
         .out
-        .unwrap_or_else(|| Path::new("target/dist").join(&version));
+        .unwrap_or_else(|| Path::new("target/dist").join(VERSION));
     let stage = tempfile::tempdir()?;
     let mut names = Vec::new();
     if let Some(input) = opts.windows {
         check_binary(&input, true)?;
         let text = notices(opts.windows_notices.as_deref())?;
-        names.extend(windows::package(stage.path(), &input, &version, &text)?);
+        names.extend(windows::package(stage.path(), &input, VERSION, &text)?);
     }
     if let (Some(input), Some(runtime)) = (opts.linux, opts.runtime) {
         check_binary(&input, false)?;
@@ -249,7 +233,7 @@ fn main() -> Result<()> {
             stage.path(),
             &input,
             &runtime,
-            &version,
+            VERSION,
             &text,
         )?);
     }
@@ -262,12 +246,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn version_is_read_from_the_desktop_package_table() {
-        let version = desktop_version().unwrap();
-        assert!(
-            DESKTOP
-                .lines()
-                .any(|line| line == format!("version = \"{version}\""))
+    fn desktop_and_packager_share_the_release_version() {
+        let desktop =
+            toml::from_str::<toml::Value>(include_str!("../crates/lolymc-desktop/Cargo.toml"))
+                .unwrap();
+        assert_eq!(
+            desktop["package"]["version"]["workspace"].as_bool(),
+            Some(true)
+        );
+        let manifest = toml::from_str::<toml::Value>(include_str!("../Cargo.toml")).unwrap();
+        assert_eq!(
+            manifest["workspace"]["package"]["version"].as_str(),
+            Some(VERSION)
         );
     }
 

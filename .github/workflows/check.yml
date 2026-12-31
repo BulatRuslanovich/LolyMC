@@ -39,3 +39,110 @@ jobs:
           echo "$DENY_SHA256  $archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" "$package/cargo-deny"
           "$RUNNER_TEMP/$package/cargo-deny" --workspace --locked check --show-stats --hide-inclusion-graph
+
+  build:
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
+          if (!(Test-Path "$nsis\makensis.exe")) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if (!(Test-Path "$nsis\makensis.exe")) { throw "Missing makensis" }
+          $nsis >> $env:GITHUB_PATH
+
+      - name: Build Windows x64 with MSVC and package the installer and portable ZIP
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target=x86_64-pc-windows-msvc
+          rustup target add "$target"
+          cargo build --release --locked --target "$target" -p lolymc-desktop
+          python packaging/notices.py "$target" target/windows.txt
+          cargo run --locked -p lolymc-runtime --example package -- \
+            --windows "target/$target/release/lolymc-desktop.exe" \
+            --windows-notices target/windows.txt --out-dir target/packages
+          cd target/packages
+          sha256sum --check SHA256SUMS
+          python -m zipfile -t ./*-portable.zip
+
+      - name: Build Linux x64 on Debian 12 and package the AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends squashfs-tools desktop-file-utils
+          bash packaging/build-linux.sh
+          python3 packaging/notices.py x86_64-unknown-linux-gnu target/linux.txt
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+            https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64 \
+            -o target/runtime-x86_64
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+            https://raw.githubusercontent.com/AppImage/type2-runtime/20251108/LICENSE \
+            -o target/type2-runtime.LICENSE
+          cargo run --locked -p lolymc-runtime --example package -- \
+            --linux target/bookworm/release/lolymc-desktop --runtime target/runtime-x86_64 \
+            --linux-notices target/linux.txt --out-dir target/packages
+          cd target/packages
+          sha256sum --check SHA256SUMS
+          ./*.AppImage --appimage-extract >/dev/null
+          cmp squashfs-root/usr/bin/lolymc-desktop ../bookworm/release/lolymc-desktop
+          mv squashfs-root ../
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LolyMC-${{ runner.os }}-x64
+          path: target/packages/
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [rust, dependencies, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: LolyMC-*-x64
+          path: target/artifacts
+      - name: Verify the tag and both packages and archive the tagged sources
+        run: bash packaging/release.sh "$GITHUB_REF_NAME"
+      - name: Create the release and attach verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          notes=(--generate-notes)
+          if [[ -f "docs/releases/$tag.md" ]]; then
+            notes=(--notes-file "docs/releases/$tag.md")
+          fi
+          gh release create "$tag" --verify-tag --draft --title "LolyMC ${tag#v}" \
+            "${notes[@]}" target/release-assets/*
+          # Only the first release has been approved for immediate publication.
+          if [[ "$tag" == v1.0.0 ]]; then
+            gh release edit "$tag" --draft=false --latest
+          fi

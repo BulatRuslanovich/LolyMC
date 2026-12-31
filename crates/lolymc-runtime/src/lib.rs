@@ -9,7 +9,7 @@ pub fn hash(data: &[u8]) -> String {
 }
 pub fn client() -> Result<Client> {
     Ok(Client::builder()
-        .user_agent("LolyMC/0.0.1-dev")
+        .user_agent(concat!("LolyMC/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()?)

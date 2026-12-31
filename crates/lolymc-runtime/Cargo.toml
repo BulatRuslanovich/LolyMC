@@ -2,7 +2,7 @@
 license.workspace = true
 publish = false
 name = "lolymc-runtime"
-version = "0.0.1-dev"
+version.workspace = true
 edition = "2024"
 
 [dependencies]

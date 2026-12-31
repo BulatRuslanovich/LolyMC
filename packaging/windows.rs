@@ -45,15 +45,14 @@ pub fn package(stage: &Path, binary: &Path, version: &str, notices: &str) -> Res
     fs::write(stage.join("NOTICES.txt"), notices)?;
     let exe = stage.join(EXE);
     fs::copy(binary, &exe)?;
-    let args = if cfg!(windows) {
-        ["/WX", "/V2"]
+    let mut compiler = Command::new("makensis");
+    if cfg!(windows) {
+        // The script includes Russian strings even on English build hosts.
+        compiler.args(["/WX", "/V2", "/INPUTCHARSET", "UTF8"]);
     } else {
-        ["-WX", "-V2"]
-    };
-    run(Command::new("makensis")
-        .current_dir(stage)
-        .args(args)
-        .arg("windows.nsi"))?;
+        compiler.args(["-WX", "-V2"]);
+    }
+    run(compiler.current_dir(stage).arg("windows.nsi"))?;
     fs::rename(stage.join("LolyMC-Installer.exe"), stage.join(&setup))?;
     portable(&stage.join(&archive), &exe, notices)?;
     Ok([archive, setup])

@@ -2,12 +2,12 @@
 license.workspace = true
 publish = false
 name = "lolymc-desktop"
-version = "0.0.2-dev"
+version.workspace = true
 edition = "2024"
 
 [dependencies]
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "advanced", "markdown", "thread-pool", "crisp", "x11", "wayland", "image-without-codecs"] }
-lolymc-core = { version = "0.0.1-dev", path = "../lolymc-core" }
+lolymc-core = { path = "../lolymc-core" }
 lolymc-runtime = { path = "../lolymc-runtime" }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal","async-std"] }
 jiff = "0.2"

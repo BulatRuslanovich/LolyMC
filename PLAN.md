@@ -5,12 +5,12 @@
 | Item | Status on 31 December 2026 |
 |---|---|
 | Active stages | 02 — platform acceptance, 04 — live skins, 08 — live CurseForge check and 11 — release testing |
-| Build | `0.0.2-dev` on `master`. [Local packages](docs/packaging.md), matching sources and SHA-256 checksums. Unsigned and unpublished. |
+| Build | `1.0.0` in the workspace. [CI packages and tag releases](docs/packaging.md#github-actions) for Windows MSVC and Linux x64. Unsigned. See [release notes](docs/releases/v1.0.0.md). |
 | Reliability | Instance writes use a lock, a [recovery journal](docs/recovery.md#recover-a-settings-change) and a previous settings copy. See [installation and offline checks](#installation-and-offline-checks). |
 | Interface | Russian and English, three [themes](docs/redesign.md#language-and-appearance), optional update checks and saved motion preferences. Checked [cover clipping](docs/redesign.md#custom-cover-preview) and [input response](docs/redesign.md#release-preparation) in isolated libraries. |
 | Skins | [Profile skins and server setup](docs/guide.md#profile-skins) implemented. Chank 1.8 deployed. Live generation and two-player verification remain open. |
 | Next | Run the [acceptance tests](#acceptance-tests) on native Windows and interactive Linux. Verify 60 Hz presentation, real downloads, full game assets and the two live services. |
-| Release blockers | Name and provenance review, final notice review, live and platform checks. See [project license](LICENSE). |
+| Outstanding checks | Name and provenance review, final notice review, live and platform checks. See [project license](LICENSE). |
 | CurseForge | Owner confirmed approved [API](https://docs.curseforge.com/rest-api/) access. The [catalog](docs/guide.md#add-content) reads a local key. Fixture tests passed. No live key was available for this run. |
 
 ## Technical specification
@@ -54,7 +54,8 @@ Checked items describe implemented work. Remaining acceptance tests follow below
 - [x] **10 · Migration** — Copy PolyMC and Prism instances, move data and preserve originals.
 - [x] **11 · Preparation** — Build local packages and publish one English documentation set in the repository.
 - [x] **11 · Local distribution** — Include notices, record signing status, generate checksums and provide opt-in update checks.
-- [ ] **11 · Release** — Finish acceptance, review notices and provenance, and publish the approved version, matching sources and checksums.
+- [x] **11 · Automation** — Build downloadable Windows and Linux packages on push. Verify tagged assets and include matching sources and checksums.
+- [ ] **11 · Release verification** — Confirm the public release and all four checksums. Track remaining acceptance and provenance checks separately.
 
 ## Installation and offline checks
 
@@ -210,5 +211,8 @@ Use isolated libraries. Follow the [contributor checks](CONTRIBUTING.md) and rec
 | 2026-12-31 | Implemented [CurseForge search and downloads](docs/guide.md#add-content). Local HTTP fixtures covered authentication, distribution restrictions, file filtering and dependency selection. Verified the no-key UI. Live API and CDN checks with the approved key remain open. |
 | 2026-12-31 | **Linux** — Passed 244 tests plus all six opt-in checks separately, formatting, Clippy and doc checks. These included three live Modrinth tests, disk exhaustion, an original image in ImageMagick and the library benchmark. Tested [four offline loaders](docs/audit.md#offline-loader-checks-on-31-december-2026), AppImage on Debian 12 and 13 X11 and FUSE under Weston. Interactive Linux, physical 60 Hz timing, native motion changes, full assets and live skins remain open. |
 | 2026-12-31 | **Windows** — GNU cross-check and release build passed. Under Wine 10, 236 tests passed with six ignored. Verified installer upgrade, rollback and removal, portable mode, appearance, image chooser, retry and cover restart. Native Windows installation, removable drive, ACLs, keyboard, monitors, full gameplay and multiplayer remain open. |
+| 2026-12-31 | Prepared 1.0.0 with a shared workspace version and tag validation. Added Windows MSVC and Linux AppImage builds on push. Only the approved first release publishes automatically. Later tags create drafts. |
+| 2026-12-31 | **Linux** — Passed 244 tests with six opt-in tests skipped, formatting, Clippy, doc checks and dependency checks with 19 duplicate warnings. Ran the 1.0.0 AppImage under Debian 12 and 13 Xvfb. Interactive displays and full-asset gameplay remain open. |
+| 2026-12-31 | **Windows** — Cross-checked and built GNU x64. Wine tested 0.0.2-dev to 1.0.0 upgrade, rollback and removal with preserved saves. Native installer UX, removable drives and gameplay still need dedicated checks. |
 
 Update the handoff, checkboxes and journal after each session.

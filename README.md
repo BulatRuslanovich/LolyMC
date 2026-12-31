@@ -1,8 +1,12 @@
 # LolyMC
 
-A native Rust launcher for Minecraft Java Edition on Windows and Linux (x64). Manage separate instances, install mods and back up worlds. LolyMC is in development. Choose Russian or English in Settings.
+A native Rust launcher for Minecraft Java Edition on Windows and Linux (x64). Manage separate instances, install mods and back up worlds. Choose Russian or English in Settings.
 
 Use [profile skins](docs/guide.md#profile-skins) to preview a character and share it on Chank 4 or another compatible SkinsRestorer server.
+
+## Download
+
+[Get LolyMC for Windows and Linux](https://github.com/BulatRuslanovich/LolyMC/releases/latest). Choose the Windows installer, portable ZIP or Linux AppImage. The packages are unsigned. See the [installation notes](docs/releases/v1.0.0.md) and [backup guide](docs/recovery.md).
 
 ## Try it
 
