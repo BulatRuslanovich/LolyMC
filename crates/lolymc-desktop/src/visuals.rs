@@ -3,7 +3,7 @@
 //! cannot change what the user confirmed.
 use crate::{
     App, Msg, Page,
-    ui::{LILAC, MUTED, PANEL, action, bold, note, scene},
+    ui::{LILAC, MUTED, PANEL, action, bold, note},
 };
 use iced::{
     Alignment, Element, Fill, Task, border, color,
@@ -20,6 +20,7 @@ type Picture = Result<Option<Handle>, String>;
 #[derive(Default)]
 pub struct State {
     cache: HashMap<Key, Picture>,
+    stale: std::collections::HashSet<Key>,
     loading: bool,
     revision: u64,
     request: u64,
@@ -67,7 +68,7 @@ fn background(run: impl FnOnce() -> Action + Send + 'static) -> Task<Msg> {
 
 impl State {
     pub fn invalidate(&mut self) {
-        self.cache.clear();
+        self.stale = self.cache.keys().cloned().collect();
         self.revision = self.revision.wrapping_add(1);
     }
     pub fn discard(&mut self) -> bool {
@@ -129,14 +130,15 @@ impl App {
         if let Some(slot) = self.avatar_slot(&self.data.nick) {
             wanted.push((slot, false));
         }
-        if matches!(self.page, Page::Library | Page::Details)
+        if (self.page == Page::Details
+            || (self.page == Page::Library && self.data.instances.len() == 1))
             && let Some(slot) = self.cover_slot(self.selected())
         {
             wanted.push((slot, false));
         }
-        if self.page == Page::Library {
+        if self.page == Page::Library && self.data.instances.len() > 1 {
             let (visible, _) = self.visible_entries();
-            for index in visible {
+            for &index in visible {
                 if let Some(slot) = self.cover_slot(index) {
                     wanted.push((slot, true));
                 }
@@ -156,7 +158,10 @@ impl App {
             }
         }
         self.visuals.cache.retain(|key, _| wanted.contains(key));
-        wanted.retain(|key| !self.visuals.cache.contains_key(key));
+        self.visuals.stale.retain(|key| wanted.contains(key));
+        wanted.retain(|key| {
+            self.visuals.stale.contains(key) || !self.visuals.cache.contains_key(key)
+        });
         if wanted.is_empty() {
             return Task::none();
         }
@@ -192,7 +197,31 @@ impl App {
             Loaded(revision, rows) => {
                 self.visuals.loading = false;
                 if revision == self.visuals.revision {
-                    self.visuals.cache.extend(rows);
+                    for (key, value) in rows {
+                        self.visuals.stale.remove(&key);
+                        // Reuse the handle when F5 found the same pixels. A new
+                        // handle would start a fade even for an unchanged cover.
+                        if let (
+                            Some(Ok(Some(Handle::Rgba {
+                                width: w,
+                                height: h,
+                                pixels: old,
+                                ..
+                            }))),
+                            Ok(Some(Handle::Rgba {
+                                width,
+                                height,
+                                pixels,
+                                ..
+                            })),
+                        ) = (self.visuals.cache.get(&key), &value)
+                            && (w, h) == (width, height)
+                            && old == pixels
+                        {
+                            continue;
+                        }
+                        self.visuals.cache.insert(key, value);
+                    }
                 }
                 return self.refresh_visuals();
             }
@@ -307,14 +336,8 @@ impl App {
     pub fn cover(&self, index: usize, height: u32) -> Element<'_, Msg> {
         let handle = self
             .cover_slot(index)
-            .and_then(|slot| self.visuals.cached(slot, height <= 120));
-        if let Some(handle) = handle {
-            picture(handle, height)
-                .border_radius(crate::ui::corners(height))
-                .into()
-        } else {
-            scene(index, height)
-        }
+            .and_then(|slot| self.visuals.cached(slot, (1..=120).contains(&height)));
+        crate::artwork::cover(index, handle, height)
     }
 
     pub fn avatar(&self, nick: &str, edge: u32) -> Element<'_, Msg> {

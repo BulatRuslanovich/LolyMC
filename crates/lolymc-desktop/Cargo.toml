@@ -5,11 +5,12 @@ version = "0.0.2-dev"
 edition = "2024"
 
 [dependencies]
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "thread-pool", "crisp", "x11", "wayland", "image-without-codecs"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "advanced", "markdown", "thread-pool", "crisp", "x11", "wayland", "image-without-codecs"] }
 lolymc-core = { version = "0.0.1-dev", path = "../lolymc-core" }
 lolymc-runtime = { path = "../lolymc-runtime" }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal","async-std"] }
 jiff = "0.2"
+pulldown-cmark = { version = "0.12", default-features = false }
 tiny-skia = { version = "0.11", default-features = false, features = ["std","simd"] }
 
 [dev-dependencies]

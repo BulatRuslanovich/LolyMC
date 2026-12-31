@@ -200,3 +200,53 @@ pub fn foreign_cover(parent: &Path, key: Option<&str>) -> Result<Option<Vec<u8>>
     icon.map(|input| encode(&normalize(input, false, false)))
         .transpose()
 }
+
+/// Explicit override also works in portable and headless environments.
+pub fn reduced_motion() -> bool {
+    std::env::var_os("LOLYMC_REDUCED_MOTION").is_some_and(|v| v == "1")
+        || std::env::var_os("GTK_ANIMATION_DURATION_SCALE").is_some_and(|v| v == "0")
+}
+
+pub(crate) const ICON_BYTES: u64 = 1024 * 1024;
+pub(crate) fn thumbnail(bytes: &[u8]) -> Result<Pixels> {
+    if bytes.len() as u64 > ICON_BYTES {
+        return Err("icon too large".into());
+    }
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    if !matches!(
+        reader.format(),
+        Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)
+    ) {
+        return Err("unsupported icon".into());
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(1024);
+    limits.max_image_height = Some(1024);
+    limits.max_alloc = Some(16 * 1024 * 1024);
+    reader.limits(limits);
+    let decoder = reader.into_decoder()?;
+    if decoder.total_bytes() > 8 * 1024 * 1024 {
+        return Err("icon dimensions too large".into());
+    }
+    let image = DynamicImage::from_decoder(decoder)?;
+    Ok(image.thumbnail(96, 96).into_rgba8())
+}
+
+#[cfg(test)]
+mod thumbnail_tests {
+    use super::*;
+    #[test]
+    fn catalog_webp_icons_use_the_same_dimension_limits_as_local_icons() {
+        for width in [192, 1025] {
+            let rgba = Pixels::from_pixel(width, 96, image::Rgba([32, 96, 128, 255]));
+            let mut encoded = Cursor::new(Vec::new());
+            rgba.write_to(&mut encoded, ImageFormat::WebP).unwrap();
+            let result = thumbnail(encoded.get_ref());
+            if width > 1024 {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap().dimensions(), (96, 48));
+            }
+        }
+    }
+}

@@ -233,17 +233,14 @@ impl App {
         let id = self.transfer.next();
         self.transfer.busy = true;
         self.transfer.message.clear();
-        let cancel = Cancel::default();
-        self.job = Some(cancel.clone());
-        self.status = status.to_string();
-        self.progress = None;
-        self.installer.preview = None;
-        self.installer.target = None;
-        self.installer.transfer.clear();
-        self.logs.clear();
+        let cancel = self.begin_task(status.into());
         let (tx, rx) = mpsc::unbounded();
         std::thread::spawn(move || {
+            let mut throttle = crate::installer::Throttle::default();
             let result = work(&cancel, &mut |event| {
+                if !throttle.ready() {
+                    return;
+                }
                 let _ = tx.unbounded_send(Action::Progress(id, event));
             })
             .map_err(|e| e.to_string());
@@ -318,7 +315,7 @@ impl App {
                     format!("Сборка «{name}» добавлена. Проверьте установку перед запуском.");
                 self.scan_pins();
                 if self.page == Page::Transfer {
-                    self.favorites = false;
+                    self.reset_filter();
                     self.go(Page::Details);
                 }
                 self.refresh_visuals()

@@ -24,6 +24,6 @@ The first run downloads metadata. The offline run reuses the cache. Inspect `.ca
 
 ## Interface
 
-The Windows debug demo at 1160 × 760 appeared in 1.30 s and 0.35 s on two runs, using about 46 and 45 MiB. Repeat on release builds before drawing conclusions. Linux checks covered X11 with Openbox and frame rendering under Weston.
+Before the redesign, the Windows debug demo at 1160 × 760 appeared in 1.30 s and 0.35 s on two runs, using about 46 and 45 MiB. Repeat on release builds before drawing conclusions. Linux checks covered X11 with Openbox and frame rendering under Weston.
 
-[Empty library](empty.png) · [Grid](library.png) · [List](list.png)
+[Redesign screenshots and release measurements](redesign.md) · [Empty library](empty.png) · [Grid](library.png) · [List](list.png)

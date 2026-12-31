@@ -29,6 +29,10 @@ pub enum Glyph {
     Play,
     Refresh,
     Arrow,
+    Check,
+    World,
+    Log,
+    Close,
 }
 
 #[derive(Clone, Copy)]
@@ -44,7 +48,7 @@ impl Glyph {
         static SYMBOLS: LazyLock<Vec<[Handle; 3]>> = LazyLock::new(|| {
             [
                 Library, Catalog, Activity, Import, Packs, Trash, Settings, Plus, Search, Star,
-                Grid, List, Play, Refresh, Arrow,
+                Grid, List, Play, Refresh, Arrow, Check, World, Log, Close,
             ]
             .map(|symbol| [0xb2afc5, 0xd3beff, 0x211532].map(|color| symbol.render(color)))
             .into()
@@ -166,6 +170,23 @@ impl Glyph {
                 builder.cubic_to(6., 1., 17., 1., 20., 9.);
                 builder.move_to(20., 14.);
                 builder.cubic_to(18., 23., 7., 23., 4., 15.);
+            }
+            Check => line(&[(4, 12), (10, 18), (20, 6)]),
+            World => {
+                line(&[(3, 12), (21, 12)]);
+                builder.push_circle(12., 12., 9.);
+                builder.move_to(12., 3.);
+                builder.cubic_to(6., 6., 6., 18., 12., 21.);
+                builder.cubic_to(18., 18., 18., 6., 12., 3.);
+            }
+            Log => {
+                line(&[(3, 5), (21, 5), (21, 19), (3, 19), (3, 5)]);
+                line(&[(7, 9), (10, 12), (7, 15)]);
+                line(&[(13, 15), (17, 15)]);
+            }
+            Close => {
+                line(&[(6, 6), (18, 18)]);
+                line(&[(18, 6), (6, 18)]);
             }
             Arrow => line(&[(9, 5), (16, 12), (9, 19)]),
         }

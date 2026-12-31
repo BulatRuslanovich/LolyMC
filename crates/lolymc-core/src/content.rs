@@ -140,6 +140,7 @@ impl Metadata {
         if let Some(head) = mods.iter().find(|m| !m.embedded) {
             self.display_name = head.name.clone();
             self.id = Some(head.id.clone());
+            self.description = head.description.clone();
             self.version = head.version.clone();
         }
         self.mods = mods;
@@ -148,6 +149,10 @@ impl Metadata {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mod {
+    pub authors: Vec<String>,
+    pub description: Option<String>,
+    pub icon: Option<String>,
+    pub homepage: Option<String>,
     pub id: String,
     pub name: String,
     pub version: Option<String>,

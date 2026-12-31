@@ -23,6 +23,7 @@ pub enum Change {
     Profile(String),
     Jvm(String),
     Advanced,
+    Motion(bool),
 }
 #[derive(Default, Clone)]
 pub struct Form {
@@ -38,6 +39,7 @@ pub struct Form {
     pub profile: String,
     pub jvm: String,
     pub advanced: bool,
+    pub reduced_motion: bool,
 }
 
 fn options(raw: &str) -> Vec<String> {
@@ -75,6 +77,7 @@ impl Form {
             Change::Limit(v) => self.limit = v,
             Change::Profile(v) => self.profile = v,
             Change::Jvm(v) => self.jvm = v,
+            Change::Motion(enabled) => self.reduced_motion = !enabled,
             Change::Advanced => self.advanced = !self.advanced,
         }
     }
@@ -99,12 +102,14 @@ impl Form {
             profile: item.overrides.profile.clone(),
             jvm: item.overrides.jvm.join(" "),
             advanced: true,
+            reduced_motion: false,
             limit: String::new(),
         }
     }
     pub fn from_library(data: &Library) -> Self {
         Self {
             profile: data.nick.clone(),
+            reduced_motion: data.reduced_motion,
             root: data.root.clone(),
             java: data.java.clone(),
             memory: data.memory_mib.to_string(),
@@ -172,6 +177,7 @@ impl Form {
             }
         }
         next.root = root.into();
+        next.reduced_motion = self.reduced_motion;
         next.nick = nick.into();
         if first {
             next.profiles.clear()

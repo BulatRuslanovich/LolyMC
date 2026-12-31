@@ -4,10 +4,11 @@
 
 | Item | Status on 31 December 2026 |
 |---|---|
-| Active stages | 02 — library redesign, 03 — reliability and 11 — release testing |
+| Active stages | 02 — redesign verification, 03 — reliability and 11 — release testing |
 | Build | `0.0.2-dev` on `master`. Local, unsigned, unpublished. |
 | Reliability | See [installation and offline checks](#installation-and-offline-checks) for results by platform. |
-| Next | Capture the [UI baseline](#interface-redesign) and prototype the single-instance layout. Keep the release checks scheduled. Test the [installer](docs/packaging.md) on clean Windows, including upgrade and rollback. Then finish localization and themes. |
+| Interface | Adaptive library, job controls and native mod details implemented. See [screenshots and Linux measurements](docs/redesign.md). |
+| Next | Verify the redesign on native Windows and interactive Linux, profile 60 Hz scrolling under load and test the [installer](docs/packaging.md) on clean Windows, including upgrade and rollback. Then finish localization and themes. |
 | Release blockers | Name clearance, project license, third-party notices and platform testing |
 | External dependency | Confirm [CurseForge API](https://docs.curseforge.com/rest-api/) access for a standalone desktop client. Keep manual import available. |
 
@@ -35,7 +36,8 @@ Checked items describe implemented work. Remaining acceptance tests follow below
 - [ ] **00 · Project identity** — Check trademarks and recheck domain availability before registration. Review [Minecraft usage guidelines](https://www.minecraft.net/en-us/usage-guidelines), code provenance and the proposed GPL-3.0-only license.
 - [x] **01 · Launch prototype** — Resolve manifests and preview launch arguments for [seven Vanilla versions](docs/audit.md).
 - [x] **02 · Interface prototype** — Build the native library, original logo, demo and compact view.
-- [ ] **02 · Redesign** — Complete the [interface redesign](#interface-redesign), including [mod details](#5-mod-icons-and-descriptions), and verify both platforms.
+- [x] **02 · Redesign implementation** — Build the [adaptive library](#interface-redesign), shared launch controls and [mod details](#5-mod-icons-and-descriptions).
+- [ ] **02 · Redesign acceptance** — Complete [platform and performance checks](#7-verify-before-merging) on Windows and Linux.
 - [ ] **03 · Application** — Finish concurrent write protection, recovery journals, themes, localization and error handling.
 - [x] **04 · Library** — Save profiles, avatars, covers and per-instance settings.
 - [x] **05 · Vanilla** — Install, detect Java, repair files and launch offline.
@@ -63,15 +65,15 @@ Checked items describe implemented work. Remaining acceptance tests follow below
 
 ### 1. Capture the baseline
 
-- [ ] Reproduce the 1862 × 677 reference with one instance, both ready and busy. The same artwork appears twice, the search field spans most of the window and the main action becomes a generic activity link.
-- [ ] Save matching release-build screenshots and timings before changing layout. Use the same hardware, renderer, scale, fonts, covers and synthetic libraries for each comparison. Record OS, CPU, GPU and commit. Measure the real library separately from the demo.
+- [x] Reproduce the 1862 × 677 reference with one instance, both ready and busy. The same artwork appears twice, the search field spans most of the window and the main action becomes a generic activity link.
+- [x] Save release screenshots and warm measurements for the original and revised library on the same Linux host. See [measurements and comparison limits](docs/redesign.md) for fonts, scene changes, synthetic libraries and demo results.
 
 ### 2. Make the library adapt to its contents
 
-- [ ] **Empty** — Show one creation action with secondary links to import or find existing instances. Hide sorting and filters. Give an empty search its own reset action.
-- [ ] **One instance** — Use one featured panel. Put name, version, loader, profile, status and primary action on the left. Keep artwork on the right. Below it, offer direct access to mods, worlds, logs and settings. Keep New and Import available. Hide the duplicate tile, count, search and view switch until a second instance exists.
-- [ ] **Multiple instances** — Use a compact selected row above a grid or list. Show each cover once. Keep the selected name visible when filtering, show when it is outside the results and never silently switch the launch target. Preserve filters, page, scroll and selection by ID when returning from details.
-- [ ] **Navigation** — Keep sidebar labels stable. Group library, catalog and packs together. Put transfers and activity below them, settings at the bottom and profile in the header. Show a task count next to Activity. Give every icon a tooltip and keyboard focus.
+- [x] **Empty** — Show one creation action with secondary links to import or find existing instances. Hide sorting and filters. Give an empty search its own reset action.
+- [x] **One instance** — Use one featured panel. Put name, version, loader, profile, status and primary action on the left. Keep artwork on the right. Below it, offer direct access to mods, worlds, logs and settings. Keep New and Import available. Hide the duplicate tile, count, search and view switch until a second instance exists.
+- [x] **Multiple instances** — Use a compact selected row above a grid or list. Show each cover once. Keep the selected name visible when filtering, show when it is outside the results and never silently switch the launch target. Preserve filters, page, scroll and selection by ID when returning from details.
+- [x] **Navigation** — Keep sidebar labels stable. Group library, catalog and packs together. Put transfers and activity below them, settings at the bottom and profile in the header. Show a task count next to Activity. Give every icon a tooltip and keyboard focus.
 
 ### 3. Fix layout and visual hierarchy
 
@@ -85,29 +87,31 @@ Start with these dimensions in logical pixels. Adjust them after checking real t
 | Grid | Derive columns from available content width, 16 px gaps and a 220 px minimum card width. Keep incomplete rows aligned. Offer 56–64 px list rows for dense libraries. |
 | Type and controls | Use 28 px page headings, 20 px section headings, 15–16 px body text and 14 px metadata. Align labels and icons vertically in 40 px controls. Use a 4 px spacing scale and consistent 8/12/16 px radii. |
 
-- [ ] In `ui.rs`, replace the built-in scene's stretched `ContentFit::Fill` with proportional cropping. Keep the tower and circular sun visible using an artwork focal point or a separate wide composition. Match the image and overlay clipping at all four corners. Test custom covers from `visuals.rs` too.
-- [ ] Use a near-black background, slightly lighter panels and lavender for the main action. Distinguish selection with an outline and marker. Give hover, focus, busy, error and disabled states distinct treatments. Target 4.5:1 text contrast and 3:1 for control boundaries and focus rings.
-- [ ] Replace character-count truncation with available-width layout. Keep version and loader readable, expose full names on hover and focus, and test Russian and English labels. Avoid animated backgrounds and blur.
+- [x] Replace stretched artwork with proportional cropping in `artwork.rs`. Keep the tower and circular sun visible, match corner clipping and test custom covers from `visuals.rs`.
+- [x] Use a near-black background, slightly lighter panels and lavender for the main action. Distinguish selection with an outline and marker. Give hover, focus, busy, error and disabled states distinct treatments. Target 4.5:1 text contrast and 3:1 for control boundaries and focus rings.
+- [x] Replace character-count truncation with available-width layout. Keep version and loader readable, expose full names on hover and focus, and test Russian and English labels. Avoid animated backgrounds and blur.
 
 #### Typography and icons
 
-- [ ] Bundle a licensed UI font with Latin and Cyrillic coverage and real Regular, Medium and Semibold weights. Define shared text styles and a monospace style for logs. Include license notices and test fallback glyphs offline.
-- [ ] Use one vector icon set for controls with consistent stroke, padding and alignment at 16, 20 and 24 px. Give icon-only buttons accessible names, tooltips and visible keyboard focus. Keep project artwork separate.
+- [x] Bundle a licensed UI font with Latin and Cyrillic coverage and real Regular, Medium and Semibold weights. Define shared text styles and a monospace style for logs. Include license notices and test fallback glyphs offline.
+- [x] Use one vector icon set for controls with consistent stroke, padding and alignment at 16, 20 and 24 px. Give icon-only buttons accessible names, tooltips and visible keyboard focus. Keep project artwork separate.
 
 #### Microinteractions
 
-- [ ] Use 100 ms color transitions for hover and press, 120 ms for switches and 150 ms fades for panels and cover changes. Show keyboard focus immediately. Never delay input or move surrounding controls.
-- [ ] Reverse interrupted transitions from their current state. Stop redraws when idle or minimized. Respect reduced motion and provide an option to disable animations. Keep status text visible without motion.
+- [x] Use 100 ms color transitions for hover and press, 120 ms for switches and 150 ms fades for panels and cover changes. Show keyboard focus immediately. Never delay input or move surrounding controls.
+- [x] Reverse hover and press transitions from the current color. Keep status text visible, stop idle redraws and provide a saved reduced-motion setting and environment overrides.
+- [ ] Check minimized windows, interrupted panel and image fades and native motion preference changes on both desktops.
 
 #### Loading and feedback
 
-- [ ] After 200 ms, show static skeletons matching the final rows, cards and image sizes. Keep existing content visible during refresh. Preserve focus and scroll position as results arrive.
-- [ ] Cover first run, empty lists, no matches, missing images, offline mode, progress, cancellation, success and failure across the library, catalog and details. Give each state a clear next action where needed.
-- [ ] Show recovery actions for failed installs and game crashes. Identify the affected instance before deletion or restore. Confirm completion and offer undo only when supported.
+- [x] Delay static placeholders by 200 ms. Retain existing search results, mod rows and cached covers during refresh. Reserve space for thumbnails.
+- [ ] Check placeholder geometry and focus through delayed responses on both platforms, including dialogs and secondary screens.
+- [x] Cover first run, empty lists, no matches, missing images, offline mode, progress, cancellation, success and failure across the library, catalog and details. Give each state a clear next action where needed.
+- [x] Show recovery actions for failed installs and game crashes. Identify the affected instance before deletion or restore. Confirm completion and offer undo only when supported.
 
 ### 4. Make actions predictable
 
-The current `library()` switches to Activity for any active job. Resolve the visible action from the selected instance ID, operation and actual runtime permissions. Use the same decision in details and keyboard shortcuts.
+The library and instance details resolve the primary action from the selected instance, operation and actual runtime permissions. Starting a task keeps the target bound to its original instance.
 
 | State | Primary control | Supporting information |
 |---|---|---|
@@ -119,34 +123,37 @@ The current `library()` switches to Activity for any active job. Resolve the vis
 | Failed | Retry or repair when safe | Show cause, next step and log link |
 | Another job active | Keep Play if allowed | Otherwise explain the lock and link to that job |
 
-- [ ] Keep Tab order aligned with the screen. Preserve Ctrl+F, Ctrl+N, F5 and Esc. Enter in search opens the first visible result. Never launch while typing. Restore focus after dialogs.
-- [ ] Apply the same controls and progress feedback to creation, catalog, imports and instance details. Keep destructive actions separate and identify the affected instance before confirmation.
+- [x] Add Tab navigation to native controls and preserve Ctrl+F, Ctrl+N, F5 and Esc. Enter in search opens the first visible result. Restore focus by ID when returning from library cards and mod details.
+- [ ] Audit keyboard order and focus after system file choosers on Windows and Linux.
+- [x] Apply the same controls and progress feedback to creation, catalog, imports and instance details. Keep destructive actions separate and identify the affected instance before confirmation.
 
 ### 5. Mod icons and descriptions
 
-- [ ] **Installed mods and catalog** — Show a 40 px icon, display name, author, version and a two-line summary. Keep enabled state and compatibility warnings visible. Use a compact single-line option for large lists.
-- [ ] **Details** — Open a side panel, or a full page in narrow windows. Show a larger icon, formatted description, dependencies, conflicts, loader, file name and project links when available. Preserve the list position and filters on return.
-- [ ] **Offline metadata** — Read authors, descriptions and declared icons from Fabric, Quilt, Forge and NeoForge archives without executing code. Prefer local metadata for installed files. Use cached provider data only for verified matches. Fall back to initials and the file name when metadata is missing.
-- [ ] **Native rendering** — Format Modrinth Markdown with Iced headings, lists, emphasis, code and clickable links. Keep plain text readable. Disable embedded HTML, scripts and automatic remote media. Open approved HTTPS links only on user action.
-- [ ] **Performance and safety** — Validate archive paths, cap decompressed bytes and decoded dimensions, and load visible icons in the background. Cache thumbnails by file or project revision. Reserve space to prevent layout shifts.
-- [ ] **Acceptance** — Test offline startup, missing and corrupt icons, multiple mods in one JAR, long descriptions and a 1,000-mod scroll while thumbnails load. Verify that replacing a JAR refreshes its details.
+- [x] **Installed mods and catalog** — Show a 40 px icon, display name, author, installed version or catalog version ID when supplied and a two-line summary. Keep enabled state and compatibility warnings visible. Offer a compact single-line option.
+- [x] **Details** — Open a side panel, or a full page in narrow windows. Show a larger icon, formatted description, dependencies, conflicts, loader, file name and project links when available. Preserve the list position and filters on return.
+- [x] **Offline metadata** — Read authors, descriptions and declared icons from Fabric, Quilt, Forge and NeoForge archives without executing code. Prefer local metadata for installed files. Use cached provider data only for verified matches. Fall back to initials and the file name when metadata is missing.
+- [x] **Native rendering** — Format Modrinth Markdown with Iced headings, lists, emphasis, code and clickable links. Keep plain text readable. Disable embedded HTML, scripts and automatic remote media. Open approved HTTPS links only on user action.
+- [x] **Performance and safety** — Validate archive paths, cap decompressed bytes and decoded dimensions, and load visible icons in the background. Cache thumbnails by file or project revision. Reserve space to prevent layout shifts.
+- [x] **Acceptance** — Test offline startup, missing and corrupt icons, multiple mods in one JAR, long descriptions and a 1,000-mod scroll while thumbnails load. Verify that replacing a JAR refreshes its details.
 
 ### 6. Profile before optimizing
 
 - [ ] Measure input to visible response, frame intervals, filtering, image decoding and task updates separately. Trace the UI thread during downloads, scrolling, live log output and resize. Keep filesystem work, network, hashing and image decoding off that thread.
-- [ ] Profile `visible_entries()` in `ui.rs`. It lowercases fields and collects matching indices before slicing a 24-item page. Cache normalized fields on edits and reuse results until the query, filters or data change. Verify invalidation on rename, deletion, import and favorite changes.
-- [ ] Preserve the background image cache in `visuals.rs`. Bound decoded bytes and concurrent work. Reuse handles, discard stale results and request thumbnails at display size. Keep pagination until measurements justify virtual scrolling. Render only visible rows in large mod and log views if frame times exceed budget.
-- [ ] Coalesce frequent progress messages to at most 10 visual updates per second per job. Deliver completion and errors immediately. Bound log history in memory. Avoid continuous redraws at idle. Compare tiny-skia and GPU rendering only if profiling identifies drawing as a bottleneck.
+- [x] Move `visible_entries()` to `library.rs`. Cache normalized fields on edits and reuse filtered index slices until the query, filters or data change. Verify invalidation on rename, deletion, import and favorite changes.
+- [x] Preserve bounded background image loading in `visuals.rs`, reuse unchanged handles and discard stale results. Keep 24 entries per page and a 100-line live log view backed by a 500-line buffer.
+- [x] Coalesce progress and log batches on worker threads at 100 ms intervals. Flush pending updates before completion or failure. Avoid continuous redraws at idle.
+- [ ] Profile `visible_entries()` separately from drawing. If frame times exceed budget on a physical display, measure rendering only visible mod and log rows. Compare tiny-skia with GPU rendering if drawing is the bottleneck.
 
 ### 7. Verify before merging
 
 - [ ] On Windows and Linux, compare English and Russian text and icons at each test scale. Simulate fast, slow and failed loads. Check for flashing placeholders, layout shifts and missing feedback with animation disabled.
-
-- [ ] Test 0, 1, 2, 24, 25 and 500 instances plus 1,000 mods. Include long names, missing covers, offline mode, concurrent activity, cancellation and errors. Check 920 × 620, 1160 × 760, 1862 × 677 and maximized windows at 100%, 125%, 150% and 200% where supported.
-- [ ] Add tests for action selection, width thresholds, filter invalidation and focus restoration. Compare screenshots for clipped text, uneven corners, stretched art and layout shifts. Verify the selected instance launches once.
+- [x] Test 0, 1, 2, 24, 25 and 500 instances plus 1,000 mods under X11. Include long names, missing covers, offline mode, concurrent activity, cancellation and errors. Check 920 × 620, 1160 × 760, 1862 × 677 and 1920 × 1080 windows at 100%, 125%, 150% and 200%.
+- [ ] Repeat the matrix on Windows and interactive Wayland, including actual maximization and monitor changes.
+- [x] Add tests for action selection, width thresholds, filter invalidation and focus restoration. Compare screenshots for clipped text, uneven corners, stretched art and layout shifts. Verify the selected instance launches once.
 - [ ] On a 60 Hz display, target 60 fps during 30 seconds of scrolling, p95 frame interval ≤ 20 ms, no UI stalls over 100 ms and p95 input-to-visible feedback ≤ 100 ms. Repeat three times during downloads and at rest. Check memory after ten page cycles and apply the startup and idle budgets below.
 - [ ] **Windows** — Verify native scaling, monitor changes, keyboard navigation and resizing on integrated graphics.
-- [ ] **Linux** — Verify X11 and Wayland separately, including fractional scaling, font fallback and software rendering. Record unsupported cases explicitly.
+- [x] **Linux smoke tests** — Xvfb at four scales with offline font fallback and headless Weston at 100% and 200%. See the [rendering checks](docs/redesign.md).
+- [ ] **Linux desktop** — Verify interactive X11 and Wayland separately, including fractional Wayland scaling and real display timing.
 
 ## Acceptance tests
 
@@ -170,5 +177,8 @@ Use isolated libraries. Follow the [contributor checks](CONTRIBUTING.md) and rec
 | 2026-12-31 | Planned native mod icons and formatted descriptions. Windows and Linux UI tests are pending implementation. |
 | 2026-12-31 | Added font, icon, motion and loading requirements. Windows and Linux checks await implementation. |
 | 2026-12-31 | Added install preflight checks. Windows passed 99 runtime tests and Clippy. Linux passed 43 runtime library and world tests. Tested original image opening separately on both platforms. See [check results](#installation-and-offline-checks). |
+| 2026-12-31 | Implemented the adaptive library, instance-specific actions, keyboard focus, motion settings, Inter, offline mod details and native Markdown. Linux passed 219 tests with four ignored by default. Two of those passed separately against live Modrinth metadata. Formatting, Clippy, doc tests and the Windows GNU cross-check passed. See [screenshots and timings](docs/redesign.md). |
+| 2026-12-31 | **Linux** — Tested Xvfb at 100–200% and headless Weston at 100% and 200%. Real 60 Hz presentation, interactive monitor changes, fractional Wayland scaling, sustained download and log traffic and a real game launch through the new controls remain open. |
+| 2026-12-31 | **Windows** — Native UI, scaling and performance remain untested for this redesign. The cross-check ran on Linux. |
 
 Update the handoff, checkboxes and journal after each session.

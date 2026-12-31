@@ -3,11 +3,15 @@
 mod review;
 use crate::{
     App, Msg, Page,
+    control::{Control, Style},
     installer::size,
-    ui::{LILAC, MUTED, PANEL, action, bold, note},
+    thumbnails::Request,
+    ui::{
+        INK, LILAC, MUTED, PANEL, REGULAR, SEMIBOLD, action, bold, line, note, skeleton, summary,
+    },
 };
 use iced::{
-    Element, Fill, Task, color,
+    Alignment, Element, Fill, Task, color,
     widget::{column, container, pick_list, row, space, text, text_input},
 };
 use lolymc_core::modrinth::Replacement;
@@ -66,15 +70,47 @@ pub struct State {
     status: Status,
     generation: u64,
     inventory: Inventory,
+    filtered: Vec<usize>,
+    compact: bool,
     review: Option<review::Review>,
     ambiguous: Option<(Vec<Input>, VecDeque<usize>)>,
     filter: Option<Kind>,
     offset: usize,
-    expanded: Option<String>,
+    pub(super) expanded: Option<String>,
     message: String,
 }
 
 impl State {
+    fn refilter(&mut self) {
+        let query = self.query.trim().to_lowercase();
+        self.filtered = self
+            .inventory
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| self.matches(item, &query))
+            .map(|(index, _)| index)
+            .collect();
+        self.offset = self.offset.min(self.filtered.len().saturating_sub(1)) / PER_PAGE * PER_PAGE;
+    }
+    fn visible(&self) -> impl Iterator<Item = &content::Item> {
+        self.filtered
+            .iter()
+            .skip(self.offset)
+            .take(PER_PAGE)
+            .map(|&idx| &self.inventory.files[idx])
+    }
+    pub fn icons(&self) -> Vec<Request> {
+        let Some(target) = self.target.as_ref().cloned().map(Arc::new) else {
+            return vec![];
+        };
+        self.visible()
+            .filter_map(|item| Request::local(&target, item))
+            .collect()
+    }
+    pub fn loading(&self) -> bool {
+        self.busy.is_some()
+    }
     fn matches(&self, item: &content::Item, query: &str) -> bool {
         if self.filter.is_some_and(|k| k != item.kind) {
             return false;
@@ -93,7 +129,9 @@ impl State {
                     .to_lowercase()
                     .contains(query)
                 || item.metadata.mods.iter().any(|m| {
-                    m.id.to_lowercase().contains(query) || m.name.to_lowercase().contains(query)
+                    m.authors.iter().any(|a| a.to_lowercase().contains(query))
+                        || m.id.to_lowercase().contains(query)
+                        || m.name.to_lowercase().contains(query)
                 }))
     }
 
@@ -125,6 +163,8 @@ pub enum Action {
     Search(String),
     Status(Status),
     Offset(usize),
+    Compact,
+    Reset,
     Expand(String),
     Update(String),
     FilePage(String),
@@ -207,7 +247,10 @@ impl App {
     }
 
     pub fn open_content(&mut self) -> Task<Msg> {
-        if self.content.target == self.content_target() && !self.content.can_review() {
+        if self.content.target.is_some()
+            && self.content.target == self.content_target()
+            && (!self.content.can_review() || self.page == Page::Modrinth)
+        {
             self.go(Page::Content);
             return Task::none();
         }
@@ -270,7 +313,7 @@ impl App {
                 Ok(Response::Inventory(inventory, changed)) => {
                     self.content.inventory = inventory;
                     self.content.expanded = None;
-                    self.content.offset = 0;
+                    self.content.refilter();
                     if changed {
                         if let Some((root, entry)) = &self.content.target {
                             self.modrinth.invalidate_inventory(root, entry);
@@ -406,14 +449,25 @@ impl App {
             Action::Filter(kind) => {
                 self.content.filter = kind;
                 self.content.offset = 0;
+                self.content.refilter();
             }
             Action::Status(status) => {
                 self.content.status = status;
                 self.content.offset = 0;
+                self.content.refilter();
             }
             Action::Search(query) => {
                 self.content.query = query;
                 self.content.offset = 0;
+                self.content.refilter();
+            }
+            Action::Compact => self.content.compact = !self.content.compact,
+            Action::Reset => {
+                self.content.query.clear();
+                self.content.status = Status::All;
+                self.content.filter = None;
+                self.content.offset = 0;
+                self.content.refilter();
             }
             Action::Offset(n) => self.content.offset = n,
             Action::Expand(path) => {
@@ -453,7 +507,15 @@ impl App {
             row![
                 bold("Моды и ресурсы", 28),
                 space::horizontal(),
-                action("К сборке", Msg::Back, false)
+                action(
+                    if self.view_state.instance_parent() == Page::Library {
+                        "К библиотеке"
+                    } else {
+                        "К сборке"
+                    },
+                    Msg::Go(self.view_state.instance_parent()),
+                    false
+                )
             ]
             .spacing(10),
             text(&entry.name).size(17).color(LILAC)
@@ -470,7 +532,13 @@ impl App {
                 };
                 row![note(phase.label()), cancel].spacing(16).into()
             };
-            return col.push(busy).into();
+            if *phase != Phase::Scan || state.inventory.files.is_empty() {
+                col = col.push(busy);
+                if self.loading.visible {
+                    col = col.push(skeleton(4));
+                }
+                return col.into();
+            }
         }
         if !state.message.is_empty() {
             col = col.push(text(&state.message).color(LILAC))
@@ -497,10 +565,43 @@ impl App {
         if let Some(review) = &state.review {
             return col.push(review.view(self.job.is_some())).into();
         }
+        if let Some(path) = &state.expanded
+            && let Some(item) = state.inventory.files.iter().find(|item| &item.path == path)
+        {
+            let details = self.mod_details(item);
+            if self.layout().width >= 1100. {
+                let mut list = column![].spacing(8);
+                for other in state.visible() {
+                    list = list.push(self.mod_row(other, true));
+                }
+                return col
+                    .push(
+                        row![
+                            iced::widget::scrollable(list)
+                                .width(380)
+                                .height(self.height - 150.),
+                            iced::widget::scrollable(details)
+                                .width(Fill)
+                                .height(self.height - 150.)
+                        ]
+                        .spacing(20),
+                    )
+                    .into();
+            }
+            return col.push(details).into();
+        }
         let mut controls = row![
             button("Добавить файлы", Action::Browse(None), true),
             action("Modrinth", Msg::Go(Page::Modrinth), false),
-            button("Обновить список", Action::Scan, false)
+            if let Some((Phase::Scan, cancel)) = &state.busy {
+                if cancel.check().is_ok() {
+                    button("Отменить обновление", Action::Cancel, false)
+                } else {
+                    note("Отмена…").into()
+                }
+            } else {
+                button("Обновить список", Action::Scan, false)
+            }
         ]
         .spacing(8);
         if state.inventory.can_undo {
@@ -518,6 +619,15 @@ impl App {
                 state.filter == Some(kind),
             ))
         }
+        kinds = kinds.push(space::horizontal()).push(button(
+            if state.compact {
+                "С описаниями"
+            } else {
+                "Компактно"
+            },
+            Action::Compact,
+            state.compact,
+        ));
         col = col.push(kinds).push(
             row![
                 text_input("Название, ID, источник или имя файла", &state.query)
@@ -541,21 +651,24 @@ impl App {
         for warning in &state.inventory.warnings {
             col = col.push(note(warning))
         }
-        let query = state.query.trim().to_lowercase();
-        let files = state
-            .inventory
-            .files
-            .iter()
-            .filter(|item| state.matches(item, &query))
-            .collect::<Vec<_>>();
-        let count = files.len();
+        let count = state.filtered.len();
         if count == 0 {
+            if state.inventory.files.is_empty() {
+                return col
+                    .push(note(
+                        "В сборке пока нет файлов. Добавьте JAR или ZIP либо откройте Modrinth.",
+                    ))
+                    .into();
+            }
             return col
-                .push(note(if state.inventory.files.is_empty() {
-                    "В сборке пока нет файлов"
-                } else {
-                    "Совпадений нет"
-                }))
+                .push(
+                    row![
+                        note("Совпадений нет"),
+                        button("Сбросить фильтры", Action::Reset, false)
+                    ]
+                    .spacing(12)
+                    .align_y(Alignment::Center),
+                )
                 .into();
         }
         if count <= PER_PAGE {
@@ -590,119 +703,271 @@ impl App {
             }
             col = col.push(pages)
         }
-        for item in files.into_iter().skip(state.offset).take(PER_PAGE) {
-            let path = &item.path;
-            let info = &item.metadata;
-            let expanded = state.expanded.as_ref() == Some(path);
-            let mut card = column![
-                row![
-                    column![
-                        bold(&info.display_name, 17),
-                        text(format!(
-                            "{}   ·   {}   ·   {}   ·   {}",
-                            item.kind,
-                            info.version.as_deref().unwrap_or("Без версии"),
-                            item.origin.label(),
-                            size(item.size)
-                        ))
-                        .size(14)
-                        .color(MUTED)
-                    ]
-                    .width(Fill)
-                    .spacing(4),
-                    button(
-                        if item.enabled {
-                            "Отключить"
-                        } else {
-                            "Включить"
-                        },
-                        Action::Prepare(Operation::Toggle(path.clone())),
-                        false
-                    ),
-                    button("Подробнее", Action::Expand(path.clone()), expanded)
-                ]
-                .spacing(8),
-                note(path)
-            ]
-            .spacing(9);
-            if !item.enabled {
-                card = card.push(text("Отключён").size(14).color(LILAC));
-            }
-            let related = state.inventory.issues.iter().filter(|i| &i.path == path);
-            for issue in related.take(if expanded { usize::MAX } else { 3 }) {
-                card = card.push(text(&issue.message).size(14).color(
-                    if issue.severity == Severity::Error {
-                        color!(0xff9999)
-                    } else {
-                        color!(0xffcc88)
-                    },
-                ))
-            }
-            if expanded {
-                let mut provider = review::provider(&item.origin);
-                if item.modified {
-                    provider = format!("Исходный файл   ·   {provider}");
-                }
-                card = card.push(text(provider).size(14).color(LILAC));
-                if let Some(description) = &info.description {
-                    card = card.push(note(description))
-                }
-                if let Some(format) = info.pack_format {
-                    card = card.push(text(format!("Формат ресурсов {format}")))
-                }
-                for m in &info.mods {
-                    card = card.push(
-                        text(format!(
-                            "{}   ·   {}{}",
-                            m.id,
-                            m.loader,
-                            if m.embedded {
-                                "   ·   вложенный"
-                            } else {
-                                ""
-                            }
-                        ))
-                        .size(14),
-                    )
-                }
-                card = card.push(
-                    text(format!("SHA-256   {}", item.sha256))
-                        .size(13)
-                        .color(MUTED),
-                );
-                let mut actions = row![].spacing(8);
-                if let Origin::CurseForge { .. } = item.origin {
-                    actions = actions.push(button(
-                        "Файл на CurseForge",
-                        Action::FilePage(path.clone()),
-                        false,
-                    ));
-                }
-                if !item.modified {
-                    if let Origin::Modrinth { .. } = &item.origin {
-                        actions =
-                            actions.push(button("Версии", Action::Update(path.clone()), false))
-                    }
-                    actions = actions.push(button(
-                        "Заменить",
-                        Action::Browse(Some(path.clone())),
-                        false,
-                    ))
-                }
-                card = card.push(actions.push(button(
-                    "Убрать",
-                    Action::Prepare(Operation::Remove(path.clone())),
-                    false,
-                )))
-            }
-            col = col.push(
-                container(card)
-                    .width(Fill)
-                    .padding(14)
-                    .style(|_| container::background(PANEL).border(iced::border::rounded(12))),
-            )
+        for item in state.visible() {
+            col = col.push(self.mod_row(item, false));
         }
         col.into()
+    }
+    fn mod_row<'a>(&'a self, item: &'a content::Item, side: bool) -> Element<'a, Msg> {
+        let info = &item.metadata;
+        let compact = side || self.content.compact;
+        let author = info
+            .mods
+            .iter()
+            .find(|m| !m.embedded)
+            .map(|m| m.authors.join(", "))
+            .unwrap_or_default();
+        let version = info.version.as_deref().unwrap_or("Без версии");
+        let byline = if author.is_empty() {
+            format!("{version}   ·   {}", item.origin.label())
+        } else {
+            format!("{version}   ·   {author}")
+        };
+        let icon = self.thumbnails.icon(&item.sha256, &info.display_name, 40);
+        let state = if item.enabled {
+            "Включён"
+        } else {
+            "Отключён"
+        };
+        let warning = self
+            .content
+            .inventory
+            .issues
+            .iter()
+            .find(|i| i.path == item.path);
+        let mut name = column![line(&info.display_name, 16, SEMIBOLD, INK)]
+            .width(Fill)
+            .spacing(4);
+        if !compact {
+            name = name
+                .push(line(byline.clone(), 14, REGULAR, MUTED))
+                .push(summary(info.description.as_deref().unwrap_or(&item.path)));
+        }
+        let mut row = row![icon, name].align_y(Alignment::Center).spacing(12);
+        if compact && !side {
+            row = row.push(line(byline, 14, REGULAR, MUTED));
+        }
+        let mut panel = column![row.push(text(state).size(14).color(if item.enabled {
+            color!(0x83e4bb)
+        } else {
+            MUTED
+        }))]
+        .spacing(8)
+        .width(Fill);
+        if let Some(issue) = warning {
+            panel = panel.push(line(
+                &issue.message,
+                14,
+                REGULAR,
+                if issue.severity == Severity::Error {
+                    color!(0xff9999)
+                } else {
+                    color!(0xffcc88)
+                },
+            ));
+        }
+        let selected = self.content.expanded.as_ref() == Some(&item.path);
+        let msg = Msg::Content(Action::Expand(item.path.clone()));
+        let details = Control::new(
+            &format!("{} · {}", info.display_name, item.path),
+            container(panel)
+                .width(Fill)
+                .padding([if compact { 8 } else { 12 }, 16]),
+            Some(msg),
+            Style::Card(selected),
+        )
+        .id(format!("mod-{}", item.path))
+        .tip();
+        if side {
+            return details.into();
+        }
+        row![
+            details,
+            button(
+                if item.enabled {
+                    "Отключить"
+                } else {
+                    "Включить"
+                },
+                Action::Prepare(Operation::Toggle(item.path.clone())),
+                false
+            )
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .into()
+    }
+    fn mod_details<'a>(&'a self, item: &'a content::Item) -> Element<'a, Msg> {
+        use lolymc_core::content::Relation;
+        let info = &item.metadata;
+        let path = &item.path;
+        let mut card = column![
+            row![
+                button("К списку", Action::Expand(path.clone()), false),
+                space::horizontal(),
+                button(
+                    if item.enabled {
+                        "Отключить"
+                    } else {
+                        "Включить"
+                    },
+                    Action::Prepare(Operation::Toggle(path.clone())),
+                    false
+                )
+            ]
+            .spacing(12),
+            row![
+                self.thumbnails.icon(&item.sha256, &info.display_name, 80),
+                column![
+                    bold(&info.display_name, 22),
+                    text(format!(
+                        "{}   ·   {}   ·   {}",
+                        if item.enabled {
+                            "Включён"
+                        } else {
+                            "Отключён"
+                        },
+                        info.version.as_deref().unwrap_or("Без версии"),
+                        size(item.size)
+                    ))
+                    .size(15)
+                    .color(LILAC),
+                    note(path)
+                ]
+                .width(Fill)
+                .spacing(6)
+            ]
+            .spacing(16)
+            .align_y(Alignment::Center)
+        ]
+        .width(Fill)
+        .spacing(16);
+        let mut provider = review::provider(&item.origin);
+        if item.modified {
+            provider = format!("Файл изменён вручную · исходный источник {provider}");
+        }
+        card = card.push(text(provider).size(14).color(MUTED));
+        for issue in self
+            .content
+            .inventory
+            .issues
+            .iter()
+            .filter(|i| i.path == *path)
+        {
+            card = card.push(text(&issue.message).size(14).color(
+                if issue.severity == Severity::Error {
+                    color!(0xff9999)
+                } else {
+                    color!(0xffcc88)
+                },
+            ));
+        }
+        if info.mods.is_empty()
+            && let Some(description) = &info.description
+        {
+            card = card.push(text(description).size(15));
+        }
+        if let Some(format) = info.pack_format {
+            card = card.push(text(format!("Формат ресурсов {format}")));
+        }
+        for m in &info.mods {
+            let mut section = column![
+                text(format!(
+                    "{}   ·   {}   ·   {}{}",
+                    m.name,
+                    m.id,
+                    m.loader,
+                    if m.embedded {
+                        "   ·   вложенный"
+                    } else {
+                        ""
+                    }
+                ))
+                .font(SEMIBOLD)
+                .size(16)
+            ]
+            .spacing(8);
+            if !m.authors.is_empty() {
+                section = section.push(text(m.authors.join(", ")).color(LILAC).size(15));
+            }
+            if let Some(description) = &m.description {
+                section = section.push(text(description).size(15));
+            }
+            if let Some(url) = &m.homepage
+                && lolymc_runtime::external::provider_url(url).is_ok()
+            {
+                section = section.push(action("Страница проекта", Msg::Link(url.clone()), false));
+            }
+            for dependency in &m.dependencies {
+                let relation = match dependency.relation {
+                    Relation::Required => "Требуется",
+                    Relation::Optional => "Дополнительно",
+                    Relation::Incompatible => "Несовместимо",
+                    Relation::Discouraged => "Не рекомендуется",
+                };
+                let constraints = |values: &[lolymc_core::content::Constraint]| {
+                    values
+                        .iter()
+                        .map(|c| format!("{} {}", c.id, c.requirement))
+                        .collect::<Vec<_>>()
+                        .join(" или ")
+                };
+                let mut line =
+                    format!("{relation}   ·   {}", constraints(&dependency.alternatives));
+                if !dependency.unless.is_empty() {
+                    line.push_str(&format!("   ·   кроме {}", constraints(&dependency.unless)));
+                }
+                section = section.push(text(line).size(14).color(MUTED));
+            }
+            card = card.push(
+                container(section)
+                    .padding(16)
+                    .width(Fill)
+                    .style(|_| container::background(PANEL).border(iced::border::rounded(12))),
+            );
+        }
+        let mut actions = row![].spacing(8);
+        if !item.modified {
+            if let Origin::CurseForge { .. } = item.origin {
+                actions = actions.push(button(
+                    "Файл на CurseForge",
+                    Action::FilePage(path.clone()),
+                    false,
+                ));
+            }
+            if let Origin::Modrinth { project, .. } = &item.origin
+                && lolymc_core::modrinth::valid_id(project)
+            {
+                actions = actions.push(button(
+                    "Версии Modrinth",
+                    Action::Update(path.clone()),
+                    false,
+                ));
+            }
+            actions = actions.push(button(
+                "Заменить",
+                Action::Browse(Some(path.clone())),
+                false,
+            ));
+        }
+        card.push(
+            text(format!("SHA-256   {}", item.sha256))
+                .size(13)
+                .color(MUTED),
+        )
+        .push(actions)
+        .push(iced::widget::rule::horizontal(1))
+        .push(Control::new(
+            "Убрать файл",
+            container(text("Убрать файл").size(15))
+                .padding([0, 16])
+                .center_y(40),
+            Some(Msg::Content(Action::Prepare(Operation::Remove(
+                path.clone(),
+            )))),
+            Style::Danger,
+        ))
+        .into()
     }
 }
 

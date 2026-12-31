@@ -57,6 +57,42 @@ fn expression(v: &Value, depth: usize) -> Requirement {
         _ => Requirement::Unknown,
     }
 }
+fn authors(doc: &Value) -> Vec<String> {
+    let names: Vec<_> = match &doc["authors"] {
+        Value::Array(values) => values
+            .iter()
+            .take(32)
+            .filter_map(|v| string(v).or_else(|| string(&v["name"])))
+            .collect(),
+        Value::String(value) => vec![clean(value)],
+        _ => doc["contributors"]
+            .as_object()
+            .into_iter()
+            .flat_map(|map| map.keys())
+            .take(32)
+            .map(|name| clean(name))
+            .collect(),
+    };
+    names.into_iter().filter(|name| !name.is_empty()).collect()
+}
+
+fn icon_path(doc: &Value) -> Option<String> {
+    let icon = &doc["icon"];
+    let path = icon
+        .as_str()
+        .or_else(|| {
+            icon.as_object()?
+                .iter()
+                .filter_map(|(edge, name)| {
+                    Some((edge.parse::<u32>().ok()?.abs_diff(96), name.as_str()?))
+                })
+                .min_by_key(|(diff, _)| *diff)
+                .map(|(_, name)| name)
+        })
+        .or_else(|| doc["logoFile"].as_str())?;
+    (path.len() <= 512 && crate::launch::safe_relative(path)).then(|| path.to_owned())
+}
+
 fn mod_info(doc: &Value, loader: Loader) -> Result<Mod, String> {
     let key = if matches!(loader, Loader::Forge | Loader::NeoForge) {
         "modId"
@@ -78,7 +114,32 @@ fn mod_info(doc: &Value, loader: Loader) -> Result<Mod, String> {
         }
     }
     let version = string(&doc["version"]).filter(|s| !s.contains('$'));
+    let detail = if loader == Loader::Quilt {
+        &doc["metadata"]
+    } else {
+        doc
+    };
+    let description = detail["description"]
+        .as_str()
+        .map(|value| {
+            value
+                .trim()
+                .chars()
+                .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+                .take(16_000)
+                .collect::<String>()
+        })
+        .filter(|s| !s.is_empty());
+    let homepage = detail["contact"]["homepage"]
+        .as_str()
+        .or_else(|| detail["displayURL"].as_str())
+        .filter(|url| url.len() <= 2048 && !url.chars().any(char::is_control))
+        .map(str::to_owned);
     Ok(Mod {
+        authors: authors(detail),
+        icon: icon_path(detail),
+        description,
+        homepage,
         id,
         name,
         version,
@@ -347,5 +408,53 @@ mod tests {
         .unwrap();
         assert_eq!(meta.description.as_deref(), Some("Hello"));
         assert_eq!(meta.pack_format, Some(65));
+    }
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+    #[test]
+    fn reads_local_fields_for_all_supported_descriptors() {
+        let fabric=read_mod(Loader::Fabric,br#"{"id":"test","authors":["Alex",{"name":"Sam"}],"icon":{"16":"small.png","96":"large.png"},"description":"Hello\nWorld","contact":{"homepage":"https://modrinth.com/mod/test"}}"#,None).unwrap();
+        let m = &fabric.mods[0];
+        assert_eq!(m.authors, ["Alex", "Sam"]);
+        assert_eq!(m.description.as_deref(), Some("Hello\nWorld"));
+        assert_eq!(m.icon.as_deref(), Some("large.png"));
+        assert_eq!(m.homepage.as_deref(), Some("https://modrinth.com/mod/test"));
+        let quilt=read_mod(Loader::Quilt,br#"{"quilt_loader":{"id":"a","metadata":{"contributors":{"Quinn":"Owner"},"icon":"images/q.png","description":"Example"}}}"#,None).unwrap();
+        assert_eq!(quilt.mods[0].authors, ["Quinn"]);
+        assert_eq!(quilt.mods[0].icon.as_deref(), Some("images/q.png"));
+        for kind in [Loader::Forge, Loader::NeoForge] {
+            let document = read_mod(
+                kind,
+                br#"
+            [[mods]]
+            modId="one"
+            authors="Steve"
+            logoFile="one.png"
+            description="First"
+            [[mods]]
+            modId="two"
+            authors="Alex"
+            logoFile="../unsafe.png"
+            description="Second"
+            "#,
+                None,
+            )
+            .unwrap();
+            assert_eq!(document.mods[0].icon.as_deref(), Some("one.png"));
+            assert_eq!(document.mods[1].authors, ["Alex"]);
+            assert_eq!(document.mods[1].description.as_deref(), Some("Second"));
+            assert!(document.mods[1].icon.is_none());
+        }
+    }
+
+    #[test]
+    fn description_and_author_counts_are_bounded() {
+        let doc = serde_json::json!({"id":"test","authors":vec!["author";1000],"description":"я".repeat(25_000)});
+        let info = mod_info(&doc, Loader::Fabric).unwrap();
+        assert_eq!(info.authors.len(), 32);
+        assert_eq!(info.description.unwrap().chars().count(), 16_000);
     }
 }

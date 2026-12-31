@@ -1,16 +1,21 @@
-//! Original low-resolution landscapes. The same scene is composed for both
+//! Original low-resolution landscapes. The same scene is composed for different
 //! aspect ratios rather than stretching a thumbnail across the whole window.
 use iced::widget::image::Handle;
 use std::sync::OnceLock;
 
 const H: i32 = 112;
 const LAKE: i32 = 78;
-static SCENES: [OnceLock<Handle>; 8] = [const { OnceLock::new() }; 8];
+const WIDTHS: [i32; 6] = [224, 280, 368, 486, 672, 896];
+static SCENES: [OnceLock<Handle>; 24] = [const { OnceLock::new() }; 24];
 
-pub fn scene(index: usize, banner: bool) -> Handle {
+pub fn scene(index: usize, ratio: f32) -> Handle {
     let n = index % 4;
-    SCENES[n + if banner { 4 } else { 0 }]
-        .get_or_init(|| render(n, banner))
+    let aspect = WIDTHS
+        .iter()
+        .position(|w| *w as f32 >= ratio * H as f32 * 0.9)
+        .unwrap_or(WIDTHS.len() - 1);
+    SCENES[n + 4 * aspect]
+        .get_or_init(|| render(n, WIDTHS[aspect]))
         .clone()
 }
 
@@ -354,26 +359,16 @@ impl Canvas {
         }
     }
 
-    fn finish(self, banner: bool) -> Handle {
+    fn finish(self) -> Handle {
         let mut pixels = Vec::with_capacity(self.data.len() * 4);
-        let radius = if banner { 9 } else { 10 };
-        for (index, c) in self.data.into_iter().enumerate() {
-            let x = index as i32 % self.w;
-            let y = index as i32 / self.w;
-            let dx = (radius - x.min(self.w - 1 - x)).max(0);
-            let dy = (radius - y.min(H - 1 - y)).max(0);
-            let alpha = if dx * dx + dy * dy > radius * radius + radius / 2 {
-                0
-            } else {
-                255
-            };
-            pixels.extend_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8, alpha]);
+        for c in self.data {
+            pixels.extend_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8, 255]);
         }
         Handle::from_rgba(self.w as u32, H as u32, pixels)
     }
 }
 
-fn render(n: usize, banner: bool) -> Handle {
+fn render(n: usize, w: i32) -> Handle {
     let p = [
         [
             0x423782, 0xd474a9, 0xffbf89, 0xfff3bb, 0xb169a0, 0x794e90, 0x503b74, 0x302455,
@@ -392,7 +387,6 @@ fn render(n: usize, banner: bool) -> Handle {
             0x141535,
         ],
     ][n];
-    let w = if banner { 486 } else { 224 };
     let mut surface = Canvas::new(w);
     let focus = w * 4 / 5 - 7;
     let x = focus - 53;
@@ -418,5 +412,5 @@ fn render(n: usize, banner: bool) -> Handle {
         _ => {}
     }
     surface.foreground(n, focus, &p);
-    surface.finish(banner)
+    surface.finish()
 }

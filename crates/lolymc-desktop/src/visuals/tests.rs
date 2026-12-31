@@ -147,7 +147,8 @@ fn delayed_preview_cannot_cross_instances_or_overwrite_a_new_selection() {
 fn browsing_five_hundred_instances_bounds_thumbnail_reads_and_preserves_search() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = library(tmp.path());
-    app.data.instances = (0..500)
+    let mut next = app.data.clone();
+    next.instances = (0..500)
         .map(|i| {
             let mut item = Entry::new(
                 format!("inst-{i}"),
@@ -158,12 +159,14 @@ fn browsing_five_hundred_instances_bounds_thumbnail_reads_and_preserves_search()
             item
         })
         .collect();
+    app.persist(next).unwrap();
     send(&mut app, Msg::Search("ДОЛИНА".into()));
     assert_eq!(app.visible_entries().1, 500);
-    assert_eq!(app.visuals.cache.len(), 26);
+    // One avatar and one thumbnail per tile. The selection strip has no cover.
+    assert_eq!(app.visuals.cache.len(), 25);
     send(&mut app, Msg::LibraryPage(480));
     assert_eq!(app.visible_entries().0.len(), 20);
-    assert_eq!(app.visuals.cache.len(), 22);
+    assert_eq!(app.visuals.cache.len(), 21);
     send(&mut app, Msg::OpenFirst);
     assert_eq!(app.current().unwrap().id, "inst-480");
     send(&mut app, Msg::Back);
@@ -174,5 +177,27 @@ fn browsing_five_hundred_instances_bounds_thumbnail_reads_and_preserves_search()
     assert_eq!(app.offset, 0);
     send(&mut app, Msg::Search("Долина 498".into()));
     assert_eq!(app.visible_entries().0, [498]);
-    assert_eq!(app.visuals.cache.len(), 3);
+    assert_eq!(app.visuals.cache.len(), 2);
+}
+
+#[test]
+fn refresh_does_not_replace_newer_edits_or_retarget_the_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = library(tmp.path());
+    let scan = app.update(Msg::Rescan);
+    assert!(app.library.scanning);
+    send(&mut app, Msg::Select(1));
+    send(&mut app, Msg::Favorite);
+    finish(&mut app, scan);
+    assert!(!app.library.scanning);
+    assert_eq!(app.current().unwrap().id, "second");
+    assert!(app.current().unwrap().favorite);
+    send(&mut app, Msg::Go(Page::Library));
+    send(&mut app, Msg::Go(Page::Edit));
+    send(&mut app, Msg::Back);
+    assert_eq!(app.page, Page::Library);
+    send(&mut app, Msg::Select(1));
+    send(&mut app, Msg::Go(Page::Edit));
+    send(&mut app, Msg::Back);
+    assert_eq!(app.page, Page::Details);
 }

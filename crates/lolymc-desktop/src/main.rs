@@ -1,16 +1,21 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod art;
+mod artwork;
 mod brand;
 mod content;
+mod control;
 mod dates;
 mod diagnostics;
 mod forms;
 mod icons;
 mod installer;
+mod label;
+mod library;
 mod modrinth;
 mod packs;
 mod relocate;
+mod thumbnails;
 mod transfer;
 mod ui;
 mod visuals;
@@ -28,6 +33,7 @@ fn main() -> iced::Result {
     iced::application(
         || {
             let mut app = App::new();
+            app.apply_motion();
             let task = app.refresh_visuals();
             (app, task)
         },
@@ -35,6 +41,10 @@ fn main() -> iced::Result {
         App::view,
     )
     .title("LolyMC")
+    .font(&include_bytes!("../../../assets/fonts/Inter-400.ttf")[..])
+    .font(&include_bytes!("../../../assets/fonts/Inter-500.ttf")[..])
+    .font(&include_bytes!("../../../assets/fonts/Inter-600.ttf")[..])
+    .default_font(ui::REGULAR)
     .subscription(App::subscription)
     .window(iced::window::Settings {
         size: iced::Size::new(1160., 760.),
@@ -46,7 +56,7 @@ fn main() -> iced::Result {
     .run()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Welcome,
     Library,
@@ -72,8 +82,16 @@ enum Msg {
     Search(String),
     SearchMods(String),
     OpenFirst,
+    EscapeInput,
     Find,
-    Resize(f32),
+    Resize(iced::Size),
+    ResetFilter,
+    Scrolled(f32),
+    Reveal(f32),
+    Link(String),
+    Thumbnails(Vec<(String, Option<iced::widget::image::Handle>)>),
+    Placeholder(u64),
+    LogBatch(VecDeque<String>),
     LibraryPage(usize),
     Layout(bool),
     Edit(Change),
@@ -82,6 +100,7 @@ enum Msg {
     FilterFavorites,
     SwitchProfile(String),
     Rescan,
+    Scanned(u64, Result<storage::Scan, String>),
     Install(installer::Action),
     Content(content::Action),
     Worlds(worlds::Action),
@@ -116,6 +135,7 @@ struct App {
     transfer: transfer::State,
     relocate: relocate::State,
     visuals: visuals::State,
+    thumbnails: thumbnails::State,
     dropped: Vec<std::path::PathBuf>,
     store: Option<std::sync::Arc<Store>>,
     storage_error: String,
@@ -127,6 +147,10 @@ struct App {
     mod_query: String,
     offset: usize,
     width: f32,
+    height: f32,
+    library: library::State,
+    view_state: library::Navigation,
+    loading: library::Loading,
     favorites: bool,
     job: Option<Cancel>,
     running: bool,
@@ -168,7 +192,7 @@ impl App {
         Ok(app)
     }
     fn empty(data: Library) -> Self {
-        Self {
+        let mut app = Self {
             data,
             installer: installer::Installer::default(),
             content: Default::default(),
@@ -179,6 +203,7 @@ impl App {
             transfer: Default::default(),
             relocate: Default::default(),
             visuals: Default::default(),
+            thumbnails: Default::default(),
             dropped: vec![],
             store: None,
             storage_error: String::new(),
@@ -189,13 +214,19 @@ impl App {
             mod_query: String::new(),
             offset: 0,
             width: 1160.,
+            height: 760.,
+            library: Default::default(),
+            view_state: Default::default(),
+            loading: Default::default(),
             favorites: false,
             job: None,
             running: false,
             progress: None,
             status: String::new(),
             logs: VecDeque::new(),
-        }
+        };
+        app.reindex();
+        app
     }
     fn demo() -> Self {
         let mut app = Self::empty(Library::new(String::new()));
@@ -214,6 +245,7 @@ impl App {
                 .instances
                 .push(Entry::new(format!("demo-{i}"), name.into(), version.into()));
         }
+        app.reindex();
         app
     }
     fn selected(&self) -> usize {
@@ -233,30 +265,27 @@ impl App {
                 .ok_or("Недоступно хранилище настроек")?
                 .save(&next)?
         }
+        let changed = self.data.instances != next.instances || self.data.root != next.root;
         self.data = next;
+        if changed {
+            self.reindex();
+        }
         Ok(())
     }
     fn rescan(&mut self) -> RuntimeResult<()> {
         if self.demo {
             return Ok(());
         }
-        let (found, warnings) = storage::discover(Path::new(&self.data.root))?;
-        let mut next = self.data.clone();
-        let mut known: std::collections::HashSet<_> = next
-            .instances
-            .iter()
-            .map(|item| item.id.to_lowercase())
-            .collect();
-        for entry in found {
-            if known.insert(entry.id.to_lowercase()) {
-                next.instances.push(entry)
-            }
+        self.apply_scan(self.data.scan()?)
+    }
+    fn apply_scan(&mut self, scan: storage::Scan) -> RuntimeResult<()> {
+        if !scan.added.is_empty() {
+            let mut next = self.data.clone();
+            next.instances.extend(scan.added);
+            self.persist(next)?;
         }
-        if next.instances.len() != self.data.instances.len() {
-            self.persist(next)?
-        }
-        self.scan_pins();
-        self.storage_error = warnings.join("\n");
+        self.installer.installed = scan.installed;
+        self.storage_error = scan.warnings.join("\n");
         Ok(())
     }
     fn go(&mut self, page: Page) {
@@ -310,6 +339,7 @@ impl App {
                     self.installer.versions.clear()
                 }
                 self.persist(data)?;
+                self.apply_motion();
                 self.go(Page::Library);
                 self.rescan()?;
             }
@@ -322,9 +352,7 @@ impl App {
                 let item = self.form.instance(existing)?;
                 self.store_item(item)?;
                 if self.page == Page::Create {
-                    self.query.clear();
-                    self.offset = 0;
-                    self.favorites = false;
+                    self.reset_filter();
                 }
                 self.go(Page::Details);
             }
@@ -334,9 +362,9 @@ impl App {
     }
     fn subscription(&self) -> iced::Subscription<Msg> {
         iced::event::listen_with(|event, status, _| match event {
-            iced::Event::Window(iced::window::Event::Resized(size)) => {
-                Some(Msg::Resize(size.width))
-            }
+            iced::Event::Window(
+                iced::window::Event::Resized(size) | iced::window::Event::Opened { size, .. },
+            ) => Some(Msg::Resize(size)),
             iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key: iced::keyboard::Key::Character(letter),
                 modifiers,
@@ -346,6 +374,10 @@ impl App {
                 "n" | "т" => Some(Msg::Go(Page::Create)),
                 _ => None,
             },
+            iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                ..
+            }) if status == iced::event::Status::Captured => Some(Msg::EscapeInput),
             iced::Event::Window(iced::window::Event::FileDropped(path)) => Some(Msg::Dropped(path)),
             iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key: iced::keyboard::Key::Named(key),
@@ -365,25 +397,64 @@ impl App {
         })
     }
     fn update(&mut self, msg: Msg) -> Task<Msg> {
-        let before = self.page;
-        let page_turn = matches!(msg, Msg::LibraryPage(_));
+        let icons = matches!(
+            &msg,
+            Msg::Content(_) | Msg::Modrinth(_) | Msg::Thumbnails(_)
+        );
+        let find = matches!(msg, Msg::Find);
+        let before = self.screen();
+        let page_turn = matches!(
+            msg,
+            Msg::LibraryPage(_) | Msg::Content(content::Action::Offset(_))
+        );
+        let mut clicked = match &msg {
+            Msg::OpenFirst => Some("library-search".to_owned()),
+            Msg::Select(i) => self
+                .data
+                .instances
+                .get(*i)
+                .map(|it| format!("card-{}", it.id)),
+            Msg::Go(Page::Create) => Some("new-instance".into()),
+            Msg::Go(Page::Profiles) => Some("profile".into()),
+            Msg::Content(content::Action::Expand(path)) => Some(format!("mod-{path}")),
+            Msg::Go(page @ (Page::Edit | Page::Content | Page::Worlds | Page::Diagnostics))
+                if self.page == Page::Library =>
+            {
+                Some(format!("shortcut-{page:?}"))
+            }
+            _ => None,
+        };
         let task = self.handle(msg).unwrap_or_else(|e| {
             self.storage_error = e.to_string();
             Task::none()
         });
-        if before != self.page || page_turn {
+        let mut tasks = vec![task];
+        if before.page != self.page || page_turn {
             self.visuals.discard();
-            Task::batch([
-                task,
-                self.refresh_visuals(),
-                iced::widget::operation::snap_to(
-                    "page",
-                    iced::widget::operation::RelativeOffset::START,
-                ),
-            ])
-        } else {
-            task
+            tasks.push(self.refresh_visuals());
         }
+        let after = self.screen();
+        if before.page == Page::Modrinth
+            && after.page == Page::Modrinth
+            && before.level == 0
+            && after.level == 1
+        {
+            clicked = self.modrinth.project_focus();
+        }
+        if before != after || page_turn {
+            let navigation = self.view_state.navigate(before, after, clicked, page_turn);
+            if find {
+                // Ctrl+F takes precedence over the stored library focus.
+                self.view_state.y = 0.;
+            } else {
+                tasks.push(navigation);
+            }
+        }
+        if icons || before != after {
+            tasks.push(self.refresh_icons());
+        }
+        tasks.push(self.update_loading());
+        Task::batch(tasks)
     }
     fn handle(&mut self, msg: Msg) -> RuntimeResult<Task<Msg>> {
         if self.store.is_none() && !self.demo {
@@ -406,10 +477,35 @@ impl App {
         if self.page == Page::Welcome && matches!(msg, Msg::Find | Msg::Go(_) | Msg::Rescan) {
             return Ok(Task::none());
         }
-        if !matches!(msg, Msg::Progress(_) | Msg::Visuals(_) | Msg::Resize(_)) {
+        if !matches!(
+            msg,
+            Msg::Progress(_)
+                | Msg::Thumbnails(_)
+                | Msg::Visuals(_)
+                | Msg::Resize(_)
+                | Msg::Placeholder(_)
+                | Msg::Scrolled(_)
+                | Msg::Reveal(_)
+                | Msg::Focus(_)
+                | Msg::LogBatch(_)
+        ) {
             self.storage_error.clear();
         }
         match msg {
+            Msg::Thumbnails(values) => self.thumbnails.complete(values),
+            Msg::Link(url) => lolymc_runtime::external::open_url(&url)?,
+            Msg::Placeholder(id) => self.loading.show(id),
+            Msg::Scrolled(y) => self.view_state.y = y,
+            Msg::Reveal(y) => {
+                return Ok(iced::widget::operation::scroll_by(
+                    "page",
+                    iced::widget::operation::AbsoluteOffset { x: 0., y },
+                ));
+            }
+            Msg::ResetFilter => {
+                self.reset_filter();
+                return Ok(self.refresh_visuals());
+            }
             Msg::Go(Page::Modrinth) if !self.demo => return Ok(self.open_modrinth()),
             Msg::Go(Page::Content) if !self.demo => return Ok(self.open_content()),
             Msg::Go(Page::Worlds) if !self.demo => return Ok(self.open_worlds()),
@@ -433,16 +529,28 @@ impl App {
             Msg::Diagnostics(action) => return Ok(self.diagnostics_action(action)),
             Msg::Modrinth(action) => return Ok(self.modrinth_action(action)),
             Msg::Packs(action) => return Ok(self.packs_action(action)),
+            Msg::EscapeInput => {
+                if self.page == Page::Library && !self.query.is_empty() {
+                    return self.handle(Msg::Back);
+                }
+            }
             Msg::Back if self.visuals.discard() => {}
+            Msg::Back if self.page == Page::Content && self.content.expanded.is_some() => {
+                self.content.expanded = None
+            }
+            Msg::Back if self.page == Page::Modrinth && self.modrinth.detail_level() > 0 => {
+                return Ok(self.modrinth_action(modrinth::Action::Back));
+            }
             Msg::Back if self.page == Page::Library && !self.query.is_empty() => {
                 self.offset = 0;
                 self.query.clear();
+                self.refilter();
                 return Ok(self.refresh_visuals());
             }
             Msg::Back => match self.page {
                 Page::Welcome | Page::Library => {}
                 Page::Edit | Page::Worlds | Page::Content | Page::Diagnostics => {
-                    self.go(Page::Details)
+                    self.go(self.view_state.instance_parent())
                 }
                 _ => self.go(Page::Library),
             },
@@ -547,7 +655,29 @@ impl App {
                 return Ok(self.refresh_visuals());
             }
             Msg::Rescan => {
-                self.rescan()?;
+                if self.demo || self.library.scanning {
+                    return Ok(Task::none());
+                }
+                self.library.scanning = true;
+                let data = self.data.clone();
+                let revision = self.library.revision;
+                let (tx, rx) = iced::futures::channel::oneshot::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(data.scan().map_err(|e| e.to_string()));
+                });
+                return Ok(Task::perform(rx, move |result| {
+                    Msg::Scanned(
+                        revision,
+                        result.unwrap_or_else(|_| Err("Проверка прервана".into())),
+                    )
+                }));
+            }
+            Msg::Scanned(revision, result) => {
+                self.library.scanning = false;
+                if self.library.revision != revision || self.relocate.publishing() {
+                    return Ok(Task::none());
+                }
+                self.apply_scan(result?)?;
                 self.visuals.invalidate();
                 return Ok(self.refresh_visuals());
             }
@@ -559,6 +689,7 @@ impl App {
             }
             Msg::FilterFavorites => {
                 self.favorites = !self.favorites;
+                self.refilter();
                 self.offset = 0;
                 return Ok(self.refresh_visuals());
             }
@@ -583,6 +714,7 @@ impl App {
             }
             Msg::Search(v) => {
                 self.query = v;
+                self.refilter();
                 self.offset = 0;
                 return Ok(self.refresh_visuals());
             }
@@ -590,9 +722,19 @@ impl App {
                 if self.page != Page::Library {
                     self.go(Page::Library);
                 }
-                return Ok(iced::widget::operation::focus("library-search"));
+                self.view_state.y = 0.;
+                return Ok(Task::batch([
+                    iced::widget::operation::focus("library-search"),
+                    iced::widget::operation::snap_to(
+                        "page",
+                        iced::widget::operation::RelativeOffset::START,
+                    ),
+                ]));
             }
-            Msg::Resize(width) => self.width = width,
+            Msg::Resize(size) => {
+                self.width = size.width;
+                self.height = size.height;
+            }
             Msg::LibraryPage(start) => {
                 self.offset = start;
             }
@@ -602,7 +744,7 @@ impl App {
                 self.persist(next)?
             }
             Msg::Play => return Ok(self.play()),
-            Msg::Cancel if !self.running => {
+            Msg::Cancel if self.can_cancel() => {
                 if let Some(cancel) = &self.job {
                     cancel.request();
                     self.status = "Отмена…".into()
@@ -610,6 +752,11 @@ impl App {
             }
             Msg::Cancel => {}
             Msg::Progress(event) => self.report(event),
+            Msg::LogBatch(lines) => {
+                for line in lines {
+                    self.report(Progress::Log(line));
+                }
+            }
             Msg::Finished(result) => self.finish_job(result, "Игра завершена", "Ошибка запуска"),
         }
         Ok(Task::none())

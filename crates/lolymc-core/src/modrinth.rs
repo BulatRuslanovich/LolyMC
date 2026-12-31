@@ -1,5 +1,5 @@
 //! Public Modrinth v2 metadata and deterministic client-side compatibility rules.
-//! Provider responses are untrusted. No links, scripts or Markdown are rendered.
+//! Provider responses are untrusted. Only the desktop can render provider text.
 mod resolve;
 
 use crate::{
@@ -182,6 +182,12 @@ pub struct Project {
     pub title: String,
     pub description: String,
     pub client_side: String,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub latest_version: Option<String>,
     #[serde(default)]
     pub downloads: u64,
     #[serde(default)]

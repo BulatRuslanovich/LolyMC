@@ -54,6 +54,9 @@ fn task(run: impl FnOnce(UnboundedSender<Action>) + Send + 'static) -> Task<Msg>
 }
 
 impl State {
+    pub fn committing(&self) -> bool {
+        self.publishing || self.finalizing
+    }
     pub fn publishing(&self) -> bool {
         self.publishing
     }
@@ -127,16 +130,15 @@ impl App {
             self.relocate.error = "Выбрана другая сборка. Сначала обновите страницу.".into();
             return Task::none();
         }
-        let cancel = Cancel::default();
-        self.status = format!("Проверяем файлы «{}»…", preview.entry().name);
-        self.job = Some(cancel.clone());
-        self.progress = None;
+        let cancel = self.begin_task(format!("Проверяем файлы «{}»…", preview.entry().name));
         self.relocate.active = Some(op.clone());
         self.relocate.error.clear();
         task(move |send| {
+            let mut throttle = crate::installer::Throttle::default();
             let result = preview
                 .prepare(op, &cancel, |progress| {
-                    if send.unbounded_send(Action::Progress(progress)).is_err() {
+                    if throttle.ready() && send.unbounded_send(Action::Progress(progress)).is_err()
+                    {
                         cancel.request();
                     }
                 })
@@ -207,6 +209,7 @@ impl App {
                         self.data = Arc::unwrap_or_clone(data);
                         state.finalizing = true;
                         self.status = "Завершаем перенос данных…".into();
+                        self.reindex();
                         self.scan_pins();
                         self.visuals.invalidate();
                         return self.refresh_visuals();

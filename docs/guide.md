@@ -9,11 +9,19 @@
 
 Changing your nickname changes your player ID and can affect inventory and permissions. Local profiles cannot join Realms or servers that require Microsoft authentication.
 
+## Find and launch an instance
+
+An [empty library](empty.png) offers creation, import and discovery. With [one instance](redesign/single.png), use the main button to install or play. Open mods, worlds, logs and settings from the row underneath. Review the destination, file changes and any external tools before approving installation. Progress and cancellation stay available in the library while the task runs.
+
+With [multiple instances](library.png), the panel above the search box always names the launch target. Open a card or list row to select that instance. Search and favorites only filter the results. If the selection falls outside the results, the panel says so. A running game locks a second launch. Open the activity log to see the task.
+
 ## Add content
 
 - **Local files** — Drop a trusted JAR or ZIP onto the instance and choose its content type.
 - **Modrinth** — Search by game version and loader. Review dependencies and replacements, then confirm the downloaded files before applying changes.
 - **Modpacks** — Import a `.mrpack`, a CurseForge ZIP or a folder with `manifest.json` and overrides. Supply missing files manually from the project page. Live CurseForge search and downloads are unavailable.
+
+Select an [installed mod](redesign/details-mods.png) to inspect its authors, file, loader, dependencies and conflicts. The [details panel](redesign/large-mod.png) switches to a [separate page](redesign/details-mod.png) in narrow windows. Local metadata works offline. Initials take the place of missing or unreadable icons. Refresh the list after replacing files outside LolyMC.
 
 A `.mrpack` export omits worlds, screenshots and profiles. [Back up your library](recovery.md) before changing versions.
 
@@ -25,4 +33,14 @@ To change game version or loader, work on a copy. Disable incompatible mods ther
 
 ## Library shortcuts
 
-Use `Ctrl+F` to search, `Enter` to open the first result on the page, `F5` to rescan and `Esc` to go back. Start with `--compact` for [list view](list.png).
+| Key | Action |
+|---|---|
+| `Ctrl+N` | Create an instance |
+| `Ctrl+F` | Return to the library and focus search when multiple instances exist |
+| `Enter` in search | Open the first visible result on the current page |
+| `Tab` or `Shift+Tab` | Move focus forward or backward |
+| `Enter` or `Space` on a button | Activate the focused button |
+| `F5` | Rescan the library and reload covers |
+| `Esc` | Clear the library search or go back |
+
+Start with `--compact` for [list view](list.png). Disable animations in settings or set `LOLYMC_REDUCED_MOTION=1` before launch.

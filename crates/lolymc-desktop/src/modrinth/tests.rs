@@ -101,3 +101,11 @@ fn returning_to_search_during_download_does_not_replace_the_catalog() {
         assert!(!app.pending_modrinth_review());
     });
 }
+
+#[test]
+fn markdown_limits_depth_and_complexity_and_preserves_normal_formatting() {
+    let normal = "# Heading\n\n- **Text**\n- [Site](https://modrinth.com)\n\n`code`";
+    assert!(super::description(normal).len() >= 3);
+    assert!(super::description(&format!("{}deep", "> ".repeat(24))).is_empty());
+    assert!(super::description(&"a\n\n".repeat(900)).is_empty());
+}

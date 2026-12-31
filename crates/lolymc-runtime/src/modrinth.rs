@@ -70,6 +70,17 @@ pub struct Catalog {
     cancel: Cancel,
 }
 
+fn limit_display(project: &mut Project) {
+    project.title = project.title.chars().take(256).collect();
+    project.description = project.description.chars().take(4096).collect();
+    project.author = project
+        .author
+        .take()
+        .map(|author| author.chars().take(128).collect());
+    project.icon_url = project.icon_url.take().filter(|url| url.len() <= 2048);
+    project.latest_version = project.latest_version.take().filter(|id| valid_id(id));
+}
+
 impl Catalog {
     pub fn new(target: Target, cancel: Cancel) -> Result<Self> {
         Ok(Self {
@@ -102,6 +113,10 @@ impl Catalog {
         let mut results: Search = self.get(&url)?;
         results.hits.truncate(PAGE_SIZE);
         results.hits.retain(|p| p.kind() == Ok(kind));
+        for project in &mut results.hits {
+            limit_display(project);
+            project.body = String::new();
+        }
         Ok(results)
     }
 
@@ -115,6 +130,7 @@ impl Catalog {
         }
         project.kind()?;
         // Never keep a large Markdown document alive for a whole dependency graph.
+        limit_display(&mut project);
         project.body = project.body.chars().take(16_000).collect();
         Ok(project)
     }
@@ -275,3 +291,55 @@ fn cache(
 
 #[cfg(test)]
 mod tests;
+
+/// Accept catalog thumbnails only from the project's own CDN directory.
+/// Markdown destinations never reach this downloader.
+pub fn icon_url(id: &str, url: &str) -> bool {
+    valid_id(id)
+        && url.len() <= 2048
+        && url.starts_with(&format!("https://cdn.modrinth.com/data/{id}/"))
+        && !url.contains(['?', '#', '%', '\\'])
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+        && lolymc_core::launch::safe_relative(&url["https://cdn.modrinth.com/".len()..])
+}
+
+pub fn thumbnail(id: &str, url: &str) -> Result<crate::visuals::Pixels> {
+    use std::io::Read;
+    if !icon_url(id, url) {
+        return Err("unsupported project icon".into());
+    }
+    let client = Client::builder()
+        .user_agent(concat!("LolyMC/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let response = client.get(url).send()?.error_for_status()?;
+    if !response.status().is_success() {
+        return Err("icon unavailable".into());
+    }
+    let mut bytes = vec![];
+    response
+        .take(crate::visuals::ICON_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    crate::visuals::thumbnail(&bytes)
+}
+
+#[cfg(test)]
+mod icon_tests {
+    #[test]
+    fn only_matching_cdn_icons_are_requested() {
+        assert!(super::icon_url(
+            "abc",
+            "https://cdn.modrinth.com/data/abc/icon.png"
+        ));
+        for path in [
+            "https://cdn.modrinth.com/data/abcc/icon.png",
+            "https://cdn.modrinth.com/data/abc/../b/icon.png",
+            "https://cdn.modrinth.com/data/abc/%2e%2e/b/icon.png",
+            "https://other.invalid/data/abc/icon.png",
+            "file:///tmp/icon.png",
+        ] {
+            assert!(!super::icon_url("abc", path));
+        }
+    }
+}

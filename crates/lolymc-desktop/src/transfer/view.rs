@@ -242,7 +242,10 @@ impl App {
             ));
             return col
                 .push(card(active))
-                .push(action("Отменить", Msg::Cancel, false))
+                .push(
+                    self.can_cancel()
+                        .then(|| action("Отменить", Msg::Cancel, false)),
+                )
                 .into();
         }
         if !state.message.is_empty() {

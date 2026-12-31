@@ -595,3 +595,32 @@ pub(crate) fn prepare_checked(
         issues,
     })
 }
+
+/// Only inspect the exact top-level archive and icon named in the current inventory.
+/// Never follow a JAR path into the host filesystem or run a mod entrypoint.
+pub fn thumbnail(
+    root: &Path,
+    entry: &Entry,
+    path: &str,
+    hash: &str,
+    icon: &str,
+) -> Result<crate::visuals::Pixels> {
+    if !matches!(Kind::parse(path), Some((Kind::Mod, _, _)))
+        || icon.len() > 512
+        || !lolymc_core::launch::safe_relative(icon)
+    {
+        return Err("invalid mod icon path".into());
+    }
+    let source = local_path(&crate::storage::instance_dir(root, entry)?, path)?;
+    file_size(&source)?;
+    if sha256(&source, &Cancel::default())?.hex() != hash {
+        return Err("archive changed".into());
+    }
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(source)?)?;
+    if zip.len() > 100_000 {
+        return Err("archive too large".into());
+    }
+    let bytes =
+        archive::member(&mut zip, icon, crate::visuals::ICON_BYTES)?.ok_or("missing icon")?;
+    crate::visuals::thumbnail(&bytes)
+}

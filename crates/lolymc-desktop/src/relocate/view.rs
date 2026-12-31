@@ -279,7 +279,7 @@ impl App {
             if let Some(progress) = self.progress {
                 body = body.push(progress_bar(0.0..=1., progress));
             }
-            if !state.publishing && !state.finalizing {
+            if self.can_cancel() {
                 body = body.push(action("Отменить", Msg::Cancel, false));
             }
         }

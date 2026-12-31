@@ -16,7 +16,7 @@ use zip::{ZipArchive, result::ZipError};
 const MAX_DESCRIPTOR: u64 = 1024 * 1024;
 const MAX_NESTED: u64 = 32 * 1024 * 1024;
 
-fn member<R: Read + Seek>(
+pub(super) fn member<R: Read + Seek>(
     jar: &mut ZipArchive<R>,
     name: &str,
     limit: u64,

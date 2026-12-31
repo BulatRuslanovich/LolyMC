@@ -9,9 +9,7 @@ use crate::{
 };
 use iced::{
     Alignment, Element, Fill, border, color,
-    widget::{
-        Column, checkbox, column, container, pick_list, progress_bar, row, space, text, text_input,
-    },
+    widget::{Column, checkbox, column, container, pick_list, row, space, text, text_input},
 };
 use lolymc_core::packs::{Format, Source, legacy};
 use lolymc_runtime::packs::{Export, Plan};
@@ -49,11 +47,7 @@ impl App {
     pub fn packs_view(&self) -> Element<'_, Msg> {
         let mut col = column![bold("Импорт и экспорт", 28)].spacing(16);
         if self.packs.busy {
-            col = col.push(text(&self.status).color(LILAC));
-            if let Some(value) = self.progress {
-                col = col.push(progress_bar(0.0..=1., value));
-            }
-            return col.push(action("Отменить", Msg::Cancel, false)).into();
+            return col.push(self.task_info()).into();
         }
         if self.job.is_some() {
             return col

@@ -1,6 +1,6 @@
 use super::{Action, PAGE, State};
 use crate::{
-    App, Msg, Page,
+    App, Msg,
     ui::{INK, LILAC, MUTED, PANEL, action, bold, note},
 };
 use iced::{
@@ -218,7 +218,7 @@ impl App {
         }
         let mut body = column![
             row![
-                action("К сборке", Msg::Go(Page::Details), false),
+                action("Назад", Msg::Back, false),
                 space::horizontal(),
                 (!state.loading).then(|| control("Обновить", Action::Refresh, false))
             ]

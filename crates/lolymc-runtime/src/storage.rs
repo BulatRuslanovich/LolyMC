@@ -23,6 +23,8 @@ pub struct Library {
     pub nick: String,
     pub compact: bool,
     #[serde(default)]
+    pub reduced_motion: bool,
+    #[serde(default)]
     pub limit_kib: u32,
     pub selected: Option<String>,
     pub instances: Vec<Entry>,
@@ -36,6 +38,15 @@ pub struct Library {
 fn default_memory() -> u32 {
     DEFAULT_MEMORY
 }
+pub type Installation = (String, String, Option<lolymc_core::loader::Loader>);
+
+#[derive(Clone, Debug)]
+pub struct Scan {
+    pub added: Vec<Entry>,
+    pub installed: Vec<Installation>,
+    pub warnings: Vec<String>,
+}
+
 impl Library {
     pub fn new(root: String) -> Self {
         Self {
@@ -44,6 +55,7 @@ impl Library {
             java: "auto".into(),
             nick: "Steve".into(),
             compact: false,
+            reduced_motion: false,
             limit_kib: 0,
             selected: None,
             instances: Vec::new(),
@@ -60,6 +72,43 @@ impl Library {
             memory_mib: self.memory_mib,
             jvm: self.jvm.clone(),
         }
+    }
+    pub fn scan(&self) -> Result<Scan> {
+        let (found, warnings) = discover(Path::new(&self.root))?;
+        let mut known: HashSet<_> = self
+            .instances
+            .iter()
+            .map(|it| it.id.to_lowercase())
+            .collect();
+        let added: Vec<_> = found
+            .into_iter()
+            .filter(|it| known.insert(it.id.to_lowercase()))
+            .collect();
+        let installed = self.installations(&added);
+        Ok(Scan {
+            added,
+            installed,
+            warnings,
+        })
+    }
+
+    pub fn installations(&self, added: &[Entry]) -> Vec<Installation> {
+        let defaults = self.defaults();
+        let mut seen = HashSet::new();
+        self.instances
+            .iter()
+            .chain(added)
+            .filter_map(|entry| {
+                let root = entry.settings(&defaults).root;
+                let key = (root, entry.version.clone(), entry.loader.clone());
+                (seen.insert(key.clone())
+                    && crate::install::is_installed(Path::new(&key.0), &key.1)
+                    && key.2.as_ref().is_none_or(|loader| {
+                        crate::loader::installed(Path::new(&key.0), &key.1, loader)
+                    }))
+                .then_some(key)
+            })
+            .collect()
     }
     pub fn validate(&self) -> Result<()> {
         if self.schema != SCHEMA {

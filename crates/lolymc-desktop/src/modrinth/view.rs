@@ -2,11 +2,11 @@ use super::{Action, State};
 use crate::{
     App, Msg, Page,
     installer::size,
-    ui::{LILAC, MUTED, PANEL, action, bold, note},
+    ui::{INK, LILAC, MEDIUM, MUTED, PANEL, REGULAR, action, bold, line, note, summary},
 };
 use iced::{
     Alignment, Element, Fill, border, color,
-    widget::{button, column, container, pick_list, row, space, text, text_input},
+    widget::{column, container, pick_list, row, space, text, text_input},
 };
 use lolymc_core::{
     content::Kind,
@@ -14,7 +14,7 @@ use lolymc_core::{
 };
 use lolymc_runtime::modrinth::{Details, Order};
 
-fn control(label: &str, msg: Action, active: bool) -> button::Button<'_, Msg> {
+fn control(label: &str, msg: Action, active: bool) -> crate::control::Control<'_> {
     action(label, Msg::Modrinth(msg), active)
 }
 
@@ -33,7 +33,20 @@ fn panel<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
 impl App {
     pub fn modrinth_view(&self) -> Element<'_, Msg> {
         let state = &self.modrinth;
-        let mut page = column![bold("Modrinth", 29)].spacing(16);
+        let mut page = column![
+            row![
+                bold("Modrinth", 28).width(Fill),
+                state.busy.as_ref().map(|(label, _)| row![
+                    note(label),
+                    control("Отмена", Action::Cancel, false)
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center))
+            ]
+            .height(40)
+            .align_y(Alignment::Center)
+        ]
+        .spacing(16);
         let Some(instance) = &state.instance else {
             return page
                 .push(note(
@@ -90,17 +103,8 @@ impl App {
                 .spacing(8),
             ));
         }
-        if let Some((label, _)) = &state.busy {
-            return page
-                .push(
-                    row![
-                        note(label).width(Fill),
-                        control("Отмена", Action::Cancel, false)
-                    ]
-                    .spacing(12)
-                    .align_y(Alignment::Center),
-                )
-                .into();
+        if state.transfer.is_some() {
+            page = page.push(self.task_info());
         }
         if !state.error.is_empty() {
             page = page.push(text(&state.error).color(color!(0xffb388)));
@@ -109,16 +113,19 @@ impl App {
             page.push(review(plan, self.job.is_some(), state.ready.is_some()))
                 .into()
         } else if let Some(details) = &state.details {
-            page.push(state.project(details)).into()
+            page.push(state.project(details, &self.thumbnails)).into()
         } else {
-            page.push(state.search(instance.entry.loader.is_some()))
-                .into()
+            page = page.push(state.search(instance.entry.loader.is_some(), &self.thumbnails));
+            if state.busy.is_some() && state.hits.is_none() && self.loading.visible {
+                page = page.push(crate::ui::skeleton(4));
+            }
+            page.into()
         }
     }
 }
 
 impl State {
-    fn search(&self, mods: bool) -> Element<'_, Msg> {
+    fn search(&self, mods: bool, icons: &crate::thumbnails::State) -> Element<'_, Msg> {
         let mut categories = row![].spacing(8);
         for kind in Kind::ALL {
             if kind != Kind::Mod || mods {
@@ -126,6 +133,15 @@ impl State {
                     categories.push(control(kind.title(), Action::Kind(kind), kind == self.kind));
             }
         }
+        categories = categories.push(space::horizontal()).push(control(
+            if self.compact {
+                "С описаниями"
+            } else {
+                "Компактно"
+            },
+            Action::Compact,
+            self.compact,
+        ));
         let mut page = column![
             categories,
             row![
@@ -193,17 +209,26 @@ impl State {
         }
         page = page.push(navigation);
         for hit in &results.hits {
+            let mut details = column![line(&hit.title, 17, MEDIUM, INK)]
+                .spacing(4)
+                .width(Fill);
+            let mut byline = hit.author.clone().unwrap_or_else(|| "Modrinth".into());
+            if let Some(version) = &hit.latest_version {
+                byline.push_str(&format!("   ·   ID версии {version}"));
+            }
+            byline.push_str(&format!("   ·   Загрузок {}", hit.downloads));
+            if !self.compact {
+                details = details
+                    .push(line(byline.clone(), 14, REGULAR, LILAC))
+                    .push(summary(&hit.description));
+            }
             let card = row![
-                column![
-                    bold(&hit.title, 18),
-                    note(&hit.description),
-                    text(format!("Загрузок    {}", hit.downloads))
-                        .size(13)
-                        .color(LILAC)
-                ]
-                .spacing(7)
-                .width(Fill),
-                control("Версии", Action::Project(hit.id.clone()), true)
+                icons.icon(hit.icon_url.as_deref().unwrap_or_default(), &hit.title, 40),
+                details,
+                self.compact.then(|| line(byline, 14, REGULAR, MUTED)),
+                control("Подробнее", Action::Project(hit.id.clone()), false)
+                    .id(format!("project-{}", hit.id))
+                    .tooltip(&hit.title)
             ]
             .spacing(16)
             .align_y(Alignment::Center);
@@ -212,7 +237,11 @@ impl State {
         page.into()
     }
 
-    fn project<'a>(&'a self, details: &'a Details) -> Element<'a, Msg> {
+    fn project<'a>(
+        &'a self,
+        details: &'a Details,
+        icons: &crate::thumbnails::State,
+    ) -> Element<'a, Msg> {
         let p = &details.project;
         let mut page = column![
             row![
@@ -225,7 +254,15 @@ impl State {
                     Action::Back,
                     false
                 ),
-                bold(&p.title, 23).width(Fill)
+                icons.icon(p.icon_url.as_deref().unwrap_or_default(), &p.title, 72),
+                column![bold(&p.title, 23), p.author.as_deref().map(note)]
+                    .spacing(4)
+                    .width(Fill),
+                action(
+                    "Страница проекта",
+                    Msg::Link(format!("https://modrinth.com/{}/{}", p.project_type, p.id)),
+                    false
+                )
             ]
             .align_y(Alignment::Center)
             .spacing(14),
@@ -242,8 +279,12 @@ impl State {
                 Action::Expand,
                 false,
             ));
-            if self.expanded {
-                page = page.push(panel(note(&p.body)))
+            if self.expanded && self.body.is_empty() {
+                page = page.push(panel(text(&p.body).wrapping(text::Wrapping::WordOrGlyph)));
+            } else if self.expanded {
+                page = page.push(panel(
+                    iced::widget::markdown::view(&self.body, iced::Theme::Dark).map(Msg::Link),
+                ))
             }
         }
         if let Some(old) = &self.replace {

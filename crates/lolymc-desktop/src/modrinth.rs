@@ -42,6 +42,8 @@ pub struct State {
     replace: Option<Replacement>,
     prerelease: bool,
     expanded: bool,
+    compact: bool,
+    body: Vec<iced::widget::markdown::Item>,
     versions: usize,
     plan: Option<Arc<Plan>>,
     error: String,
@@ -64,6 +66,8 @@ impl Default for State {
             replace: None,
             prerelease: false,
             expanded: false,
+            compact: false,
+            body: vec![],
             versions: PAGE_SIZE,
             plan: None,
             error: String::new(),
@@ -85,6 +89,7 @@ pub enum Action {
     Back,
     Prerelease,
     Expand,
+    Compact,
     More,
     Select(usize),
     Download,
@@ -102,7 +107,59 @@ pub enum Response {
     Plan(Plan),
 }
 
+// Iced builds a nested widget tree for lists and tables. Fall back to
+// literal text for unusually deep or very fragmented provider documents.
+fn description(body: &str) -> Vec<iced::widget::markdown::Item> {
+    use pulldown_cmark::{Event, Options, Parser};
+    let mut depth = 0usize;
+    for (count, event) in Parser::new_ext(
+        body,
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
+    )
+    .enumerate()
+    {
+        match event {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth > 16 || count >= 2048 {
+            return vec![];
+        }
+    }
+    iced::widget::markdown::parse(body).collect()
+}
+
 impl State {
+    pub fn icons(&self) -> Vec<crate::thumbnails::Request> {
+        let mut icons = vec![];
+        if let Some(details) = &self.details {
+            icons.extend(crate::thumbnails::Request::catalog(&details.project));
+        } else if let Some(results) = &self.hits {
+            icons.extend(
+                results
+                    .hits
+                    .iter()
+                    .filter_map(crate::thumbnails::Request::catalog),
+            );
+        }
+        icons
+    }
+    pub fn loading(&self) -> bool {
+        self.busy.is_some()
+    }
+    pub fn project_focus(&self) -> Option<String> {
+        self.details
+            .as_ref()
+            .map(|d| format!("project-{}", d.project.id))
+    }
+    pub fn detail_level(&self) -> u8 {
+        if self.plan.is_some() {
+            2
+        } else {
+            u8::from(self.details.is_some())
+        }
+    }
     pub(super) fn invalidate_inventory(&mut self, root: &Path, entry: &Entry) {
         if self
             .ready
@@ -182,7 +239,19 @@ impl State {
                     self.offset = offset;
                     self.hits = Some(hits);
                 }
-                Response::Details(details) => self.details = Some(details),
+                Response::Details(mut details) => {
+                    let p = &mut details.project;
+                    if let Some(hit) = self
+                        .hits
+                        .as_ref()
+                        .and_then(|results| results.hits.iter().find(|hit| hit.id == p.id))
+                    {
+                        p.author = p.author.take().or_else(|| hit.author.clone());
+                        p.icon_url = p.icon_url.take().or_else(|| hit.icon_url.clone());
+                    }
+                    self.body = description(&p.body);
+                    self.details = Some(details);
+                }
                 Response::Plan(plan) => self.plan = Some(Arc::new(plan)),
             },
             Err(e) => self.error = e,
@@ -352,6 +421,7 @@ impl App {
                     }
                 }
             }
+            Action::Compact => state.compact = !state.compact,
             Action::Expand => state.expanded = !state.expanded,
             Action::More => state.versions = state.versions.saturating_add(PAGE_SIZE),
             Action::Prerelease => {
@@ -405,6 +475,7 @@ impl App {
                 let (tx, rx) = mpsc::unbounded();
                 let (complete, result) = oneshot::channel();
                 std::thread::spawn(move || {
+                    let mut reporter = crate::installer::Reporter::new(&tx);
                     let result = modrinth::prepare(
                         Path::new(&instance.root),
                         &instance.entry,
@@ -412,11 +483,12 @@ impl App {
                         limit,
                         &cancel,
                         |event| {
-                            let _ = tx.unbounded_send(Msg::Progress(event));
+                            reporter.send(event);
                         },
                     )
                     .map(Arc::new)
                     .map_err(|e| e.to_string());
+                    drop(reporter);
                     let _ = complete.send(result);
                 });
                 // Drain progress first. A disconnected worker must release the activity too.

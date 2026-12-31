@@ -14,6 +14,6 @@ Remove `-- --demo` to use your own library. The first install requires internet 
 
 ![LolyMC instance library](docs/library.png)
 
-[Getting started](docs/guide.md) · [Backup and recovery](docs/recovery.md) · [Development and checks](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Getting started](docs/guide.md) · [Interface preview](docs/redesign.md) · [Backup and recovery](docs/recovery.md) · [Development and checks](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.

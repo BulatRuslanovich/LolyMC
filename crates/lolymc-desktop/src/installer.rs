@@ -10,7 +10,103 @@ use lolymc_runtime::{
     launch::{self, Cancel, Progress},
     storage::Entry,
 };
-use std::{path::Path, sync::Arc};
+use std::{
+    collections::VecDeque,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Job {
+    #[default]
+    Other,
+    Prepare,
+    Install,
+    Launch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Primary {
+    Demo,
+    Install,
+    Review,
+    Installing,
+    Starting,
+    Running,
+    Locked,
+    Play,
+    Retry,
+    Repair,
+}
+
+#[derive(Default)]
+pub struct Throttle(Option<Instant>);
+impl Throttle {
+    pub fn ready(&mut self) -> bool {
+        if self
+            .0
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(100))
+        {
+            return false;
+        }
+        self.0 = Some(Instant::now());
+        true
+    }
+}
+
+// Batch live output on the producer thread. A terminal result always follows
+// the last buffered messages, even when the process exits between ticks.
+pub struct Reporter<'a> {
+    sender: &'a UnboundedSender<Msg>,
+    throttle: Throttle,
+    logs: VecDeque<String>,
+    latest: Option<Progress>,
+}
+impl<'a> Reporter<'a> {
+    pub fn new(sender: &'a UnboundedSender<Msg>) -> Self {
+        Self {
+            sender,
+            throttle: Throttle::default(),
+            logs: VecDeque::new(),
+            latest: None,
+        }
+    }
+    pub fn send(&mut self, event: Progress) {
+        match event {
+            Progress::Log(line) => {
+                if self.logs.len() == 500 {
+                    self.logs.pop_front();
+                }
+                self.logs.push_back(line);
+            }
+            Progress::Running => {
+                self.latest = None;
+                let _ = self.sender.unbounded_send(Msg::Progress(Progress::Running));
+                return;
+            }
+            _ => self.latest = Some(event),
+        }
+        if self.throttle.ready() {
+            self.flush();
+        }
+    }
+    fn flush(&mut self) {
+        if let Some(event) = self.latest.take() {
+            let _ = self.sender.unbounded_send(Msg::Progress(event));
+        }
+        if !self.logs.is_empty() {
+            let _ = self
+                .sender
+                .unbounded_send(Msg::LogBatch(std::mem::take(&mut self.logs)));
+        }
+    }
+}
+impl Drop for Reporter<'_> {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Destination {
@@ -23,6 +119,11 @@ pub struct Destination {
 
 #[derive(Default)]
 pub struct Installer {
+    pub job: Job,
+    pub failed: bool,
+    pub origin: Option<Page>,
+    meter: Option<(Instant, u64)>,
+    pub speed: String,
     pub versions: Vec<Version>,
     pub snapshots: bool,
     pub loading: bool,
@@ -30,7 +131,7 @@ pub struct Installer {
     pub preview: Option<Arc<Plan>>,
     pub offset: usize,
     pub transfer: String,
-    pub installed: Vec<(String, String, Option<Loader>)>,
+    pub installed: Vec<lolymc_runtime::storage::Installation>,
     pub loader_choices: Option<(Kind, String, Vec<Release>)>,
     pub loader_busy: bool,
     pub prereleases: bool,
@@ -75,6 +176,40 @@ pub fn size(bytes: u64) -> String {
 }
 
 impl App {
+    pub fn primary(&self, item: &Entry) -> Primary {
+        use Primary::*;
+        if self.demo {
+            return Demo;
+        }
+        let same = self.installer.target.as_ref() == Some(&self.destination(item));
+        if self.job.is_some() {
+            if !same {
+                return Locked;
+            }
+            return match self.installer.job {
+                Job::Launch if self.running => Running,
+                Job::Launch => Starting,
+                _ => Installing,
+            };
+        }
+        if same && self.installer.preview.is_some() {
+            return Review;
+        }
+        let ready = self.installed(item);
+        if same && self.installer.failed {
+            match self.installer.job {
+                Job::Launch if ready => return Retry,
+                Job::Install | Job::Prepare => return Repair,
+                _ => {}
+            }
+        }
+        if ready { Play } else { Install }
+    }
+    pub fn can_cancel(&self) -> bool {
+        !self.running
+            && !self.relocate.committing()
+            && self.job.as_ref().is_some_and(|c| c.check().is_ok())
+    }
     fn destination(&self, item: &Entry) -> Destination {
         let settings = item.settings(&self.data.defaults());
         Destination {
@@ -99,21 +234,8 @@ impl App {
         if self.demo {
             return;
         }
-        self.installer.installed.clear();
-        let mut seen = std::collections::HashSet::new();
-        for entry in &self.data.instances {
-            let dest = self.destination(entry);
-            if seen.insert((dest.root.clone(), dest.version.clone(), dest.loader.clone()))
-                && install::is_installed(Path::new(&dest.root), &dest.version)
-                && dest.loader.as_ref().is_none_or(|l| {
-                    lolymc_runtime::loader::installed(Path::new(&dest.root), &dest.version, l)
-                })
-            {
-                self.installer
-                    .installed
-                    .push((dest.root, dest.version, dest.loader));
-            }
-        }
+        self.library.revision = self.library.revision.wrapping_add(1);
+        self.installer.installed = self.data.installations(&[]);
     }
     pub fn get_versions(&mut self, online: bool) -> Task<Msg> {
         if self.demo || self.installer.loading || self.store.is_none() {
@@ -126,10 +248,14 @@ impl App {
             let _ = send.unbounded_send(Msg::Install(Action::Versions { root, result }));
         })
     }
-    pub fn start_job(&mut self, item: &Entry, status: String) -> Cancel {
+    pub fn begin_task(&mut self, status: String) -> Cancel {
         let cancel = Cancel::default();
         self.job = Some(cancel.clone());
-        self.installer.target = Some(self.destination(item));
+        self.installer.target = None;
+        self.installer.job = Job::Other;
+        self.installer.failed = false;
+        self.installer.speed.clear();
+        self.installer.meter = None;
         self.installer.offset = 0;
         self.installer.complete = false;
         self.installer.preview = None;
@@ -137,6 +263,11 @@ impl App {
         self.status = status;
         self.progress = None;
         self.logs.clear();
+        cancel
+    }
+    pub fn start_job(&mut self, item: &Entry, status: String) -> Cancel {
+        let cancel = self.begin_task(status);
+        self.installer.target = Some(self.destination(item));
         self.go(Page::Activity);
         cancel
     }
@@ -148,12 +279,20 @@ impl App {
             return Task::none();
         };
         let settings = item.settings(&self.data.defaults());
+        if !matches!(self.primary(&item), Primary::Play | Primary::Retry) {
+            return Task::none();
+        }
+        let page = self.page;
         let cancel = self.start_job(&item, format!("Проверка Minecraft {}…", item.version));
+        self.installer.job = Job::Launch;
+        self.page = page;
         thread(move |send| {
             let source = Path::new(&settings.root).join("metadata/mojang");
+            let mut reporter = Reporter::new(&send);
             let result = launch::launch_from("play", &item, &settings, &source, &cancel, |event| {
-                let _ = send.unbounded_send(Msg::Progress(event));
+                reporter.send(event);
             });
+            drop(reporter);
             let _ = send.unbounded_send(Msg::Finished(result.map_err(|e| e.to_string())));
         })
     }
@@ -162,6 +301,7 @@ impl App {
         self.running = false;
         self.job = None;
         self.installer.transfer.clear();
+        self.installer.failed = matches!(&result,Err(error) if error!="operation cancelled");
         self.status = match result {
             Ok(()) => success.into(),
             Err(e) if e == "operation cancelled" => "Операция отменена".into(),
@@ -234,8 +374,13 @@ impl App {
                     return Task::none();
                 };
                 let options = item.settings(&self.data.defaults());
+                let page = self.page;
                 let cancel = self.start_job(&item, "Проверка установки…".into());
+                self.installer.job = Job::Prepare;
+                self.installer.origin = Some(page);
+                self.page = page;
                 return thread(move |send| {
+                    let mut reporter = Reporter::new(&send);
                     let result = install::prepare_for(
                         Path::new(&options.root),
                         &item.version,
@@ -243,11 +388,12 @@ impl App {
                         item.loader.as_ref(),
                         &cancel,
                         |event| {
-                            let _ = send.unbounded_send(Msg::Progress(event));
+                            reporter.send(event);
                         },
                     )
                     .map(Arc::new)
                     .map_err(|e| e.to_string());
+                    drop(reporter);
                     let _ = send.unbounded_send(Msg::Install(Action::Review(result)));
                 });
             }
@@ -273,12 +419,18 @@ impl App {
                 };
                 let limit = self.data.limit_kib;
                 let cancel = self.start_job(&item, format!("Установка Minecraft {}…", plan.id()));
+                self.installer.job = Job::Install;
+                if let Some(page @ (Page::Library | Page::Details)) = self.installer.origin {
+                    self.page = page;
+                }
                 return thread(move |send| {
+                    let mut reporter = Reporter::new(&send);
                     let result = plan
                         .apply(limit, &cancel, |event| {
-                            let _ = send.unbounded_send(Msg::Progress(event));
+                            reporter.send(event);
                         })
                         .map_err(|e| e.to_string());
+                    drop(reporter);
                     let _ = send.unbounded_send(Msg::Install(Action::Applied(result)));
                 });
             }
@@ -319,10 +471,24 @@ impl App {
             }
             Progress::Stage(s) => {
                 self.status = s;
+                self.installer.speed.clear();
+                self.installer.meter = None;
                 self.installer.transfer.clear();
                 self.progress = None;
             }
             Progress::Download(info) => {
+                if let Some((at, bytes)) = self.installer.meter {
+                    let seconds = at.elapsed().as_secs_f64();
+                    if seconds >= 0.3 || bytes > info.bytes {
+                        self.installer.speed = format!(
+                            "{}/с",
+                            size((info.bytes.saturating_sub(bytes) as f64 / seconds) as u64)
+                        );
+                        self.installer.meter = Some((Instant::now(), info.bytes));
+                    }
+                } else {
+                    self.installer.meter = Some((Instant::now(), info.bytes));
+                }
                 self.status = format!(
                     "Загрузка   {} из {}    ·    файлов {} из {}",
                     size(info.bytes),

@@ -213,8 +213,12 @@ impl App {
         self.worlds.message.clear();
         self.worlds.active = Some(target.clone());
         task(move |send| {
+            let mut throttle = crate::installer::Throttle::default();
             let outcome = target
                 .apply(&operation, &cancel, |event| {
+                    if !throttle.ready() {
+                        return;
+                    }
                     let _ = send.unbounded_send(Action::Progress(event));
                 })
                 .map(summary)
@@ -554,7 +558,7 @@ impl App {
         let state = &self.worlds;
         let mut body = column![
             row![
-                action("Назад", Msg::Go(Page::Details), false),
+                action("Назад", Msg::Back, false),
                 space::horizontal(),
                 control("Обновить", Action::Refresh, false)
             ]
@@ -568,7 +572,8 @@ impl App {
             body = body.push(
                 row![
                     text(&self.status).width(Fill),
-                    action("Отменить", Msg::Cancel, false)
+                    self.can_cancel()
+                        .then(|| action("Отменить", Msg::Cancel, false))
                 ]
                 .align_y(Alignment::Center),
             );

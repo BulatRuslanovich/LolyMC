@@ -99,6 +99,8 @@ fn desktop_version() -> Result<String> {
 
 fn notices(path: Option<&Path>) -> Result<String> {
     let mut body = STATUS.replace("\r\n", "\n");
+    body.push_str("\nInter (static text weights generated from Inter Variable)\n");
+    body.push_str(include_str!("../assets/fonts/OFL.txt"));
     match path {
         Some(path) => {
             let text = fs::read_to_string(path)?;

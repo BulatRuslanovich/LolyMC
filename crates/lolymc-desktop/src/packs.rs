@@ -161,22 +161,17 @@ impl App {
         self.packs.busy = true;
         self.packs.sequence = self.packs.sequence.wrapping_add(1);
         self.packs.message.clear();
-        let cancel = Cancel::default();
-        self.job = Some(cancel.clone());
-        self.status = status.to_string();
-        self.progress = None;
-        self.installer.target = None;
-        self.installer.preview = None;
-        self.installer.transfer.clear();
-        self.logs.clear();
+        let cancel = self.begin_task(status.into());
         let sequence = self.packs.sequence;
         let (tx, rx) = mpsc::unbounded();
         let (finish, outcome) = oneshot::channel();
         std::thread::spawn(move || {
+            let mut reporter = crate::installer::Reporter::new(&tx);
             let result = work(&cancel, &mut |event| {
-                let _ = tx.unbounded_send(Msg::Progress(event));
+                reporter.send(event);
             })
             .map_err(|e| e.to_string());
+            drop(reporter);
             let _ = finish.send(result);
         });
         Task::run(rx, std::convert::identity).chain(Task::perform(outcome, move |result| {

@@ -369,3 +369,62 @@ fn local_add_reserves_both_toggle_names_and_links_renamed_updates_to_the_origina
     undo.apply(&cancel).unwrap();
     assert_eq!(fs::read(dir.join(old)).unwrap(), jar("old"));
 }
+
+#[test]
+fn offline_icons_are_bounded_and_invalidated_on_replacement() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let entry = make(root);
+    let dir = instance_dir(root, &entry).unwrap().join("mods");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("icon.jar");
+    let descriptor =
+        br#"{"id":"gallery","icon":"icon.png","description":"First revision","authors":["Sam"]}"#;
+    let bytes = include_bytes!("../../../assets/lolymc.png");
+    fs::write(
+        &file,
+        zip(&[("fabric.mod.json", descriptor), ("icon.png", bytes)]),
+    )
+    .unwrap();
+    let scan = || {
+        content::scan(root, &entry, &Cancel::default())
+            .unwrap()
+            .files
+            .remove(0)
+    };
+    let original = scan();
+    let read = |item: &content::Item, path: &str| {
+        content::thumbnail(root, &entry, &item.path, &item.sha256, path)
+    };
+    let icon = read(&original, "icon.png").unwrap();
+    assert!(icon.width() <= 96 && icon.height() <= 96);
+    assert!(read(&original, "../icon.png").is_err());
+    assert!(read(&original, "missing.png").is_err());
+    let mut huge = Cursor::new(Vec::new());
+    image::RgbaImage::new(1025, 1)
+        .write_to(&mut huge, image::ImageFormat::Png)
+        .unwrap();
+    for invalid in [
+        b"invalid".to_vec(),
+        huge.into_inner(),
+        vec![0; 1024 * 1024 + 1],
+    ] {
+        fs::write(
+            &file,
+            zip(&[("fabric.mod.json", descriptor), ("icon.png", &invalid)]),
+        )
+        .unwrap();
+        let updated = scan();
+        assert_eq!(
+            updated.metadata.description.as_deref(),
+            Some("First revision")
+        );
+        assert!(read(&updated, "icon.png").is_err());
+    }
+    fs::write(&file, jar("replacement")).unwrap();
+    assert!(read(&original, "icon.png").is_err());
+    let updated = scan();
+    assert_eq!(updated.metadata.id.as_deref(), Some("replacement"));
+    assert_ne!(original.sha256, updated.sha256);
+    assert!(updated.metadata.description.is_none());
+}
