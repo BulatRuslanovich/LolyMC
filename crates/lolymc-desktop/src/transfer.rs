@@ -118,7 +118,7 @@ impl State {
             .kind
             .map(|kind| Loader::new(kind, self.loader.trim()))
             .transpose()
-            .map_err(|_| "Укажите точную версию загрузчика.")?;
+            .map_err(|_| tr!(transfer_enter_an_exact_loader_version))?;
         check_components(self.game.trim(), loader.as_ref())?;
         Ok(loader)
     }
@@ -201,21 +201,21 @@ impl App {
 
     fn transfer_problem(&self, plan: &Plan) -> Option<&'static str> {
         if !self.transfer_source_current() {
-            return Some("Исходная сборка изменилась. Откройте копирование из её карточки заново.");
+            return Some(tr!(transfer_source_instance_changed_start_copying));
         }
         if self.transfer.destination.as_os_str().is_empty() {
-            return Some("Выберите папку назначения.");
+            return Some(tr!(transfer_choose_a_destination_folder));
         }
         if plan.target().is_some() {
             let name = self.transfer.name.trim();
             if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) {
-                return Some("Введите название длиной от 1 до 80 символов.");
+                return Some(tr!(transfer_enter_a_name_of_1));
             }
             if self.transfer_name(name) != name {
-                return Some("Такое название уже есть в библиотеке.");
+                return Some(tr!(transfer_this_name_is_already_in));
             }
         } else if plan.count() == 0 {
-            return Some("В этой папке нет миров или снимков экрана для экспорта.");
+            return Some(tr!(transfer_no_worlds_or_screenshots_to));
         }
         None
     }
@@ -226,8 +226,7 @@ impl App {
         work: impl FnOnce(&Cancel, &mut dyn FnMut(Progress)) -> RuntimeResult<Update> + Send + 'static,
     ) -> Task<Msg> {
         if self.transfer.busy || self.job.is_some() {
-            self.transfer.message =
-                "Сначала завершите текущую операцию в разделе «Активность».".into();
+            self.transfer.message = tr!(transfer_finish_the_current_operation_in).into();
             return Task::none();
         }
         let id = self.transfer.next();
@@ -251,8 +250,7 @@ impl App {
 
     fn inspect_transfer(&mut self) -> Task<Msg> {
         if !self.transfer_source_current() {
-            self.transfer.message =
-                "Параметры исходной сборки изменились. Откройте копирование заново.".into();
+            self.transfer.message = tr!(transfer_source_instance_settings_changed_restart).into();
             return Task::none();
         }
         let source = self.transfer.source.clone();
@@ -267,7 +265,7 @@ impl App {
             };
             let game = self.transfer.game.trim().to_owned();
             self.transfer_work(
-                "Сравниваем версии и проверяем моды…",
+                tr!(transfer_comparing_versions_and_checking_mods),
                 move |cancel, _| {
                     let plan = Plan::duplicate_as(&source, &entry, &game, loader, cancel)?;
                     Ok(Update::review(plan))
@@ -278,7 +276,7 @@ impl App {
                 return self.transfer_action(Action::Browse(Folder::Source));
             }
             self.transfer_work(
-                "Читаем файлы сборки и проверяем компоненты…",
+                tr!(transfer_reading_instance_files_and_checking),
                 move |cancel, _| {
                     let plan = Plan::import(&source, personal, cancel)?;
                     Ok(Update::review(plan))
@@ -300,7 +298,7 @@ impl App {
         // A rescan during publication may already have registered the portable record.
         if let Some(existing) = next.instances.iter_mut().find(|e| e.id == item.id) {
             if Path::new(&existing.settings(&self.data.defaults()).root) != Path::new(&root) {
-                self.transfer.message = "В библиотеке уже есть другой экземпляр с этим ID.".into();
+                self.transfer.message = tr!(transfer_another_instance_with_this_id).into();
                 return Task::none();
             }
             *existing = item;
@@ -311,8 +309,7 @@ impl App {
             Ok(()) => {
                 self.transfer.receipt = None;
                 self.transfer.message.clear();
-                self.status =
-                    format!("Сборка «{name}» добавлена. Проверьте установку перед запуском.");
+                self.status = tr!(packs_instance_added_check_installation_before, [name]);
                 self.scan_pins();
                 if self.page == Page::Transfer {
                     self.reset_filter();
@@ -321,8 +318,7 @@ impl App {
                 self.refresh_visuals()
             }
             Err(error) => {
-                self.status =
-                    format!("Копия сохранена в {root}. Не удалось обновить библиотеку. {error}");
+                self.status = tr!(transfer_copy_saved_in_could_not, [error, root]);
                 self.transfer.message = self.status.clone();
                 Task::none()
             }
@@ -337,22 +333,23 @@ impl App {
         match result {
             Err(message) => {
                 self.status = if message == "operation cancelled" {
-                    "Операция отменена".into()
+                    tr!(content_operation_cancelled).into()
                 } else {
-                    format!("Не удалось завершить перенос. {message}")
+                    tr!(transfer_could_not_finish_transfer, [message])
                 };
                 self.transfer.message = self.status.clone();
             }
             Ok(Update::Versions(list)) => {
-                self.status = "Список версий загрузчика получен".into();
+                self.status = tr!(transfer_loader_versions_loaded).into();
                 if list.is_empty() {
-                    self.transfer.message = "Совместимых версий загрузчика не найдено.".into();
+                    self.transfer.message =
+                        tr!(transfer_no_compatible_loader_versions_found).into();
                 }
                 self.transfer.releases = list;
             }
             Ok(Update::Reviewed(plan, preview)) => {
                 self.transfer.preview = preview;
-                self.status = "Проверьте состав копии перед переносом".into();
+                self.status = tr!(transfer_review_the_copy_before_transferring).into();
                 if self.transfer.name.is_empty() {
                     self.transfer.name = self.transfer_name(&plan.name);
                 }
@@ -364,7 +361,7 @@ impl App {
                 match outcome {
                     Outcome::Created(entry) => return self.register_transfer(*entry),
                     Outcome::Exported(path) => {
-                        self.status = format!("Миры и скриншоты сохранены в {}", path.display());
+                        self.status = tr!(transfer_worlds_and_screenshots_saved_to, path.display());
                     }
                 }
             }
@@ -386,10 +383,10 @@ impl App {
                 if self.job.as_ref().is_some_and(|c| c.check().is_ok()) {
                     self.progress = Some(progress.done as f32 / progress.total.max(1) as f32);
                     self.status = if progress.done == progress.total {
-                        "Проверяем копию перед сохранением…".into()
+                        tr!(transfer_checking_copy_before_saving).into()
                     } else {
-                        format!(
-                            "Скопировано {} из {}",
+                        tr!(
+                            transfer_copied_of,
                             size(progress.done),
                             size(progress.total)
                         )
@@ -401,8 +398,8 @@ impl App {
             Action::Browse(folder) => {
                 let id = self.transfer.next();
                 let title = match folder {
-                    Folder::Source => "Папка сборки PolyMC или Prism Launcher",
-                    Folder::Destination => "Папка назначения",
+                    Folder::Source => tr!(transfer_polymc_or_prism_launcher_instance),
+                    Folder::Destination => tr!(transfer_destination_folder),
                 };
                 return Task::perform(
                     async move {
@@ -463,7 +460,7 @@ impl App {
                     self.transfer.message = message;
                 } else {
                     return self.transfer_work(
-                        "Получаем версии загрузчика…",
+                        tr!(transfer_loading_loader_versions),
                         move |cancel, _| {
                             cancel.check()?;
                             let list = lolymc_runtime::loader::list(kind, &game)?;
@@ -506,7 +503,7 @@ impl App {
                 let name = self.transfer.name.trim().to_owned();
                 let disable = self.transfer.disable;
                 return self.transfer_work(
-                    "Копируем файлы в новую папку…",
+                    tr!(transfer_copying_files_to_a_new),
                     move |cancel, report| {
                         plan.apply(&destination, &name, disable, cancel, report)
                             .map(Update::Published)
@@ -517,19 +514,26 @@ impl App {
                 if let Some(path) = self.transfer.receipt_path()
                     && let Err(error) = external::open_path(&path)
                 {
-                    self.transfer.message = format!("Не удалось открыть папку. {error}");
+                    self.transfer.message = tr!(transfer_could_not_open_folder, [error]);
                 }
             }
             Action::Register => {
                 if let Some(Outcome::Created(item)) = self.transfer.receipt.clone() {
-                    return self.transfer_work("Проверяем сохранённую сборку…",move |cancel,_|{
-                        let (items,_)=storage::discover(Path::new(&item.root))?;
-                        cancel.check()?;
-                        if !items.iter().any(|e|e.id==item.id && e.version==item.version && e.loader==item.loader) {
-                            return Err("Не удалось найти исходную запись копии. Проверьте выбранный диск и папку.".into());
-                        }
-                        Ok(Update::Published(Outcome::Created(item)))
-                    });
+                    return self.transfer_work(
+                        tr!(transfer_checking_saved_instance),
+                        move |cancel, _| {
+                            let (items, _) = storage::discover(Path::new(&item.root))?;
+                            cancel.check()?;
+                            if !items.iter().any(|e| {
+                                e.id == item.id
+                                    && e.version == item.version
+                                    && e.loader == item.loader
+                            }) {
+                                return Err(tr!(transfer_could_not_find_the_original).into());
+                            }
+                            Ok(Update::Published(Outcome::Created(item)))
+                        },
+                    );
                 }
             }
             Action::Reset => {

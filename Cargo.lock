@@ -933,6 +933,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fluent-syntax"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54f0d287c53ffd184d04d8677f590f4ac5379785529e5e08b1c8083acdd5c198"
+dependencies = [
+ "memchr",
+ "thiserror 2.0.27",
+]
+
+[[package]]
 name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1967,6 +1977,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "lolymc-core"
 version = "0.0.1-dev"
 dependencies = [
+ "fluent-syntax",
  "md-5",
  "semver",
  "serde",
@@ -1994,6 +2005,7 @@ dependencies = [
 name = "lolymc-runtime"
 version = "0.0.1-dev"
 dependencies = [
+ "ashpd",
  "directories",
  "flate2",
  "fs2",
@@ -2012,6 +2024,7 @@ dependencies = [
  "toml",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

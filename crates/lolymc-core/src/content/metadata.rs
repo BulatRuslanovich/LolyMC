@@ -102,7 +102,7 @@ fn mod_info(doc: &Value, loader: Loader) -> Result<Mod, String> {
     let id = doc[key]
         .as_str()
         .and_then(id)
-        .ok_or("Нет корректного идентификатора мода")?;
+        .ok_or(tr!(metadata_no_valid_mod_id))?;
     let name = string(&doc["name"])
         .or_else(|| string(&doc["metadata"]["name"]))
         .or_else(|| string(&doc["displayName"]))
@@ -279,7 +279,7 @@ fn forge(doc: &Value, kind: Loader, manifest_version: Option<&str>) -> Result<Do
         mods.push(info);
     }
     if mods.is_empty() {
-        return Err("Пустой список модов в TOML".into());
+        return Err(tr!(metadata_empty_toml_mod_list).into());
     }
     Ok(Document {
         mods,
@@ -294,13 +294,14 @@ pub fn read_mod(
     manifest_version: Option<&str>,
 ) -> Result<Document, String> {
     let text = std::str::from_utf8(body)
-        .map_err(|_| "Описание мода должно быть в UTF-8")?
+        .map_err(|_| tr!(metadata_the_mod_description_must_use))?
         .trim_start_matches('\u{feff}');
     let doc = match kind {
         Loader::Fabric | Loader::Quilt => serde_json::from_str::<Value>(text)
-            .map_err(|_| "Не удалось прочитать описание мода в JSON")?,
-        Loader::Forge | Loader::NeoForge => toml::from_str::<Value>(text)
-            .map_err(|_| "Не удалось прочитать описание мода в TOML")?,
+            .map_err(|_| tr!(metadata_could_not_read_the_json))?,
+        Loader::Forge | Loader::NeoForge => {
+            toml::from_str::<Value>(text).map_err(|_| tr!(metadata_could_not_read_the_toml))?
+        }
     };
     let parsed = match kind {
         Loader::Fabric => fabric(&doc),
@@ -316,17 +317,17 @@ pub fn read_mod(
             .sum::<usize>()
             > 4096
     {
-        return Err("Слишком много записей в описании мода".into());
+        return Err(tr!(metadata_too_many_entries_in_the).into());
     }
     Ok(parsed)
 }
 
 pub fn read_pack(name: &str, body: &[u8]) -> Result<Metadata, String> {
     let doc: Value =
-        serde_json::from_slice(body).map_err(|_| "Не удалось прочитать pack.mcmeta")?;
+        serde_json::from_slice(body).map_err(|_| tr!(metadata_could_not_read_pack_mcmeta))?;
     let pack = &doc["pack"];
     if !pack.is_object() {
-        return Err("В pack.mcmeta отсутствует раздел pack".into());
+        return Err(tr!(metadata_missing_pack_section_in_pack).into());
     }
     let mut info = Metadata::named(name);
     info.pack_format = pack["pack_format"]

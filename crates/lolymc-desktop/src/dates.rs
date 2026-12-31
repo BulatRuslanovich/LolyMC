@@ -14,7 +14,7 @@ fn catalog_date(seconds: u64, pattern: &str) -> String {
     {
         return date;
     }
-    "Дата неизвестна".into()
+    tr!(dates_unknown_date).into()
 }
 
 pub fn world(seconds: u64) -> String {
@@ -22,7 +22,7 @@ pub fn world(seconds: u64) -> String {
 }
 
 pub fn trash(seconds: u64) -> String {
-    catalog_date(seconds, "%d.%m.%Y в %H:%M")
+    catalog_date(seconds, tr!(dates_y_m_d_at_h))
 }
 
 pub fn log_prefix(modified: Option<SystemTime>) -> String {

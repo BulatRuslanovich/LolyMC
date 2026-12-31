@@ -4,14 +4,14 @@
 
 | Item | Status on 31 December 2026 |
 |---|---|
-| Active stages | 02 — redesign verification, 03 — reliability and 11 — release testing |
-| Build | `0.0.2-dev` on `master`. Local, unsigned, unpublished. |
-| Reliability | See [installation and offline checks](#installation-and-offline-checks) for results by platform. |
-| Interface | The [library and editors](docs/redesign.md#forms-and-navigation) keep the selected instance visible during scrolling and preview drafts. Verified [cover clipping](docs/redesign.md#custom-cover-preview) and [scrolling on Linux](docs/redesign.md#scrolling-with-fixed-controls). |
+| Active stages | 02 — platform acceptance, 04 — live skins, 08 — live CurseForge check and 11 — release testing |
+| Build | `0.0.2-dev` on `master`. [Local packages](docs/packaging.md), matching sources and SHA-256 checksums. Unsigned and unpublished. |
+| Reliability | Instance writes use a lock, a [recovery journal](docs/recovery.md#recover-a-settings-change) and a previous settings copy. See [installation and offline checks](#installation-and-offline-checks). |
+| Interface | Russian and English, three [themes](docs/redesign.md#language-and-appearance), optional update checks and saved motion preferences. Checked [cover clipping](docs/redesign.md#custom-cover-preview) and [input response](docs/redesign.md#release-preparation) in isolated libraries. |
 | Skins | [Profile skins and server setup](docs/guide.md#profile-skins) implemented. Chank 1.8 deployed. Live generation and two-player verification remain open. |
-| Next | Verify the redesign on native Windows and interactive Linux, profile 60 Hz scrolling under load and test the [installer](docs/packaging.md) on clean Windows, including upgrade and rollback. Then finish localization and themes. |
-| Release blockers | Name clearance, project license, third-party notices and platform testing |
-| External dependency | Confirm [CurseForge API](https://docs.curseforge.com/rest-api/) access for a standalone desktop client. Keep manual import available. |
+| Next | Run the [acceptance tests](#acceptance-tests) on native Windows and interactive Linux. Verify 60 Hz presentation, real downloads, full game assets and the two live services. |
+| Release blockers | Name and provenance review, final notice review, live and platform checks. See [project license](LICENSE). |
+| CurseForge | Owner confirmed approved [API](https://docs.curseforge.com/rest-api/) access. The [catalog](docs/guide.md#add-content) reads a local key. Fixture tests passed. No live key was available for this run. |
 
 ## Technical specification
 
@@ -24,7 +24,7 @@ Build an independent Rust launcher for Windows and Linux x64. Support modern Min
 | `lolymc-desktop` | Native Iced UI with tiny-skia, library grid and list, settings and progress |
 | CLI | Reproducible metadata audits, installation and launch checks |
 
-Use stable Rust and the workspace lockfile. Keep Tokio, reqwest and rustls in the runtime. Use Serde for JSON manifests and TOML settings. Keep any SQLite index rebuildable from disk. Plan Fluent resources for Russian and English UI text.
+Use stable Rust and the workspace lockfile. Keep Tokio, reqwest and rustls in the runtime. Use Serde for JSON manifests and TOML settings. Keep any SQLite index rebuildable from disk. Keep Russian and English Fluent resources in sync.
 
 Each instance owns its game directory under `instances/<id>`. Share verified components and caches. Preserve worlds, user changes and the original PolyMC checkout.
 
@@ -34,12 +34,13 @@ Before launch, resolve the profile, Java, game and loader. Show downloads, disk 
 
 Checked items describe implemented work. Remaining acceptance tests follow below.
 
-- [ ] **00 · Project identity** — Check trademarks and recheck domain availability before registration. Review [Minecraft usage guidelines](https://www.minecraft.net/en-us/usage-guidelines), code provenance and the proposed GPL-3.0-only license.
+- [x] **00 · License** — Adopt GPL-3.0-only in the repository and workspace, include the license and generate platform-specific [notices](docs/dependencies.md).
+- [ ] **00 · Project identity** — Complete trademark and provenance review, check the release materials against the [Minecraft usage guidelines](https://www.minecraft.net/en-us/usage-guidelines) and recheck domain availability before registration.
 - [x] **01 · Launch prototype** — Resolve manifests and preview launch arguments for [seven Vanilla versions](docs/audit.md).
 - [x] **02 · Interface prototype** — Build the native library, original logo, demo and compact view.
 - [x] **02 · Redesign implementation** — Build the [adaptive library](#interface-redesign), shared launch controls and [mod details](#5-mod-icons-and-descriptions).
 - [ ] **02 · Redesign acceptance** — Complete [platform and performance checks](#7-verify-before-merging) on Windows and Linux.
-- [ ] **03 · Application** — Finish concurrent write protection, recovery journals, themes, localization and error handling.
+- [x] **03 · Application** — Protect concurrent writes, recover interrupted edits, preserve the previous settings file, and add themes, Russian and English messages and actionable errors.
 - [x] **04 · Library** — Save profiles, avatars, covers and per-instance settings.
 - [x] **04 · Profile skins** — Validate and preview local PNGs, support classic and slim arms, keep custom avatars and offer explicit MineSkin publication, Chank pairing and a portable SkinsRestorer command.
 - [ ] **04 · Skin verification** — Use a consenting test player and live MineSkin. Check another client's view, reconnect from a second computer, and confirm the server reset.
@@ -47,14 +48,19 @@ Checked items describe implemented work. Remaining acceptance tests follow below
 - [x] **06 · Loaders** — Pin Fabric, Quilt, Forge and NeoForge versions.
 - [x] **07 · Content** — Install local files and Modrinth projects with dependency review and undo.
 - [x] **08 · Packs** — Import local CurseForge packs and import or export Modrinth packs.
-- [ ] **08 · Online access** — Add authorized CurseForge search and downloads if approved. Keep secrets out of builds.
+- [x] **08 · Online access** — Add authorized CurseForge search, dependency review and verified downloads. Exclude credentials from packages and keep local import available.
+- [ ] **08 · Live verification** — Use the approved key to check search, a permitted download and dependency installation in an isolated instance.
 - [x] **09 · Recovery** — Restore worlds, mod snapshots and trashed instances. Export sanitized logs.
 - [x] **10 · Migration** — Copy PolyMC and Prism instances, move data and preserve originals.
 - [x] **11 · Preparation** — Build local packages and publish one English documentation set in the repository.
-- [ ] **11 · Release** — Complete acceptance tests, verify notices, document signing status and publish checksums. Make update checks optional.
+- [x] **11 · Local distribution** — Include notices, record signing status, generate checksums and provide opt-in update checks.
+- [ ] **11 · Release** — Finish acceptance, review notices and provenance, and publish the approved version, matching sources and checksums.
 
 ## Installation and offline checks
 
+- [x] **Disk full during extraction** — A 12 MiB Linux tmpfs ran out of space mid-import. The original survived, no partial instance was published and retry succeeded.
+- [x] **Offline loader smoke tests** — After the ZIP update, loaded a test mod and joined a saved world with each of the [four loaders](docs/audit.md#offline-loader-checks-on-31-december-2026) on Linux with reduced assets and networking disabled.
+- [x] **Local packaging** — Tested AppImage FUSE and extraction, the portable ZIP and the installer under Wine. See [platform details](docs/packaging.md#local-checks-on-31-december-2026).
 - [x] **Disk space** — Check the total declared download size during preview and again before installation. An 8 MiB Linux test volume rejected a 196,922,199-byte install before downloads started. Extraction and third-party processor output can require additional space.
 - [x] **Folder access** — Probe the nearest existing parent of each destination with a temporary file before downloading. Reject conflicting paths without overwriting them. Verified denial and recovery as an unprivileged Linux user. Windows ACL tests remain open.
 - [x] **Original screenshots** — Windows Photos and Linux ImageMagick via GIO under Xvfb opened the original 800 × 450 PNG with a Cyrillic file name. The file remained unchanged. Repeat with `cargo test --locked -p lolymc-runtime --test worlds open_original_screenshot -- --ignored` in a desktop session.
@@ -106,6 +112,7 @@ Start with these dimensions in logical pixels. Adjust them after checking real t
 
 - [x] Use 100 ms color transitions for hover and press, 120 ms for switches and 150 ms fades for panels and cover changes. Show keyboard focus immediately. Never delay input or move surrounding controls.
 - [x] Reverse hover and press transitions from the current color. Keep status text visible, stop idle redraws and provide a saved reduced-motion setting and environment overrides.
+- [x] Read desktop animation preferences on focus via Windows system parameters or the Linux settings portal. Keep manual and environment overrides.
 - [ ] Check minimized windows, interrupted panel and image fades and native motion preference changes on both desktops.
 
 #### Loading and feedback
@@ -149,7 +156,8 @@ The library and instance details resolve the primary action from the selected in
 - [x] Move `visible_entries()` to `library.rs`. Cache normalized fields on edits and reuse filtered index slices until the query, filters or data change. Verify invalidation on rename, deletion, import and favorite changes.
 - [x] Preserve bounded background image loading in `visuals.rs`, reuse unchanged handles and discard stale results. Keep 24 entries per page and a 100-line live log view backed by a 500-line buffer.
 - [x] Coalesce progress and log batches on worker threads at 100 ms intervals. Flush pending updates before completion or failure. Avoid continuous redraws at idle.
-- [ ] Profile `visible_entries()` separately from drawing. If frame times exceed budget on a physical display, measure rendering only visible mod and log rows. Compare tiny-skia with GPU rendering if drawing is the bottleneck.
+- [x] Profile `visible_entries()`, filtering, task updates and view construction [separately from drawing](docs/redesign.md#release-preparation).
+- [ ] If frame times exceed budget on a physical display, measure rendering only visible mod and log rows. Compare tiny-skia with GPU rendering if drawing is the bottleneck.
 
 ### 7. Verify before merging
 
@@ -157,6 +165,7 @@ The library and instance details resolve the primary action from the selected in
 - [x] Test 0, 1, 2, 24, 25 and 500 instances plus 1,000 mods under X11. Include long names, missing covers, offline mode, concurrent activity, cancellation and errors. Check 920 × 620, 1160 × 760, 1862 × 677 and 1920 × 1080 windows at 100%, 125%, 150% and 200%.
 - [ ] Repeat the matrix on Windows and interactive Wayland, including actual maximization and monitor changes.
 - [x] Add tests for action selection, width thresholds, filter invalidation and focus restoration. Compare screenshots for clipped text, uneven corners, stretched art and layout shifts. Verify the selected instance launches once.
+- [x] Repeat X11 wheel sampling three times at rest and under synthetic I/O. Measure separate single-tick latency, memory over ten page cycles and CPU after 60 seconds idle. See [measurement limits](docs/redesign.md#release-preparation).
 - [ ] On a 60 Hz display, target 60 fps during 30 seconds of scrolling, p95 frame interval ≤ 20 ms, no UI stalls over 100 ms and p95 input-to-visible feedback ≤ 100 ms. Repeat three times during downloads and at rest. Check memory after ten page cycles and apply the startup and idle budgets below.
 - [ ] **Windows** — Verify native scaling, monitor changes, keyboard navigation and resizing on integrated graphics.
 - [x] **Linux smoke tests** — Xvfb at four scales with offline font fallback and headless Weston at 100% and 200%. See the [rendering checks](docs/redesign.md).
@@ -171,6 +180,7 @@ Use isolated libraries. Follow the [contributor checks](CONTRIBUTING.md) and rec
 - **Both** — Repeat full game and loader tests after the ZIP update. Verify full offline gameplay, interrupted transfers, disk exhaustion during extraction and backup recovery.
 - **Interface** — Test 0, 1 and 500 instances, 1,000 mods, long names, keyboard navigation, 100–200% scaling and software rendering.
 - **Performance** — Measure release builds on the same SSD and library. Target 1.5 s cold start, 700 ms warm start, under 0.5% CPU after 60 s idle, at most 100 MB RAM, 60 fps and 50 MB installed excluding game, Java and caches. Record time to Java separately.
+- **Services** — Check CurseForge with an approved local key. With a consenting player, verify MineSkin publication, pairing, visibility to another client, reconnect from a second computer and server reset.
 
 ## Session journal
 
@@ -195,5 +205,10 @@ Use isolated libraries. Follow the [contributor checks](CONTRIBUTING.md) and rec
 | 2026-12-31 | Added [profile skins](docs/guide.md#profile-skins), a rotating layered preview and optional server sharing. Chank 1.8 passed five Java tests and 123 panel tests. An isolated Paper 26.3 instance registered `/lolyskin`. Backed up Chank 4, deployed the update and verified the sleeping service and rejection of an invalid link over HTTPS. |
 | 2026-12-31 | **Linux** — Passed 232 tests with four ignored, formatting, Clippy and doc checks. Exercised Xvfb at 100% and 150%, including import, rotation, profile avatar and restart. An isolated HTTPS test connected the release launcher to the Chank panel with a simulated MineSkin queue and simulated player heartbeats. Verified acceptance, replay rejection and command fallback. Live MineSkin, actual player delivery and interactive Wayland remain open. |
 | 2026-12-31 | **Windows** — Both the GNU cross-check and the x64 release build passed on Linux. Native file selection, clipboard, rendering and multiplayer remain untested. |
+| 2026-12-31 | Added [English and Russian settings, three themes](docs/redesign.md#language-and-appearance), desktop motion checks and optional GitHub release checks. Added [edit recovery](docs/recovery.md#recover-a-settings-change), conflicts and regression coverage. A missing instance folder now keeps the selected cover ready for retry. |
+| 2026-12-31 | Adopted GPL-3.0-only. Built [unsigned packages](docs/packaging.md) with license notices for 299 Linux and 223 Windows GNU dependencies. The MSVC generator produced 222 entries. Cargo-deny covered Linux, Windows GNU and MSVC with 19 duplicate-version warnings and no errors. No publication. |
+| 2026-12-31 | Implemented [CurseForge search and downloads](docs/guide.md#add-content). Local HTTP fixtures covered authentication, distribution restrictions, file filtering and dependency selection. Verified the no-key UI. Live API and CDN checks with the approved key remain open. |
+| 2026-12-31 | **Linux** — Passed 244 tests plus all six opt-in checks separately, formatting, Clippy and doc checks. These included three live Modrinth tests, disk exhaustion, an original image in ImageMagick and the library benchmark. Tested [four offline loaders](docs/audit.md#offline-loader-checks-on-31-december-2026), AppImage on Debian 12 and 13 X11 and FUSE under Weston. Interactive Linux, physical 60 Hz timing, native motion changes, full assets and live skins remain open. |
+| 2026-12-31 | **Windows** — GNU cross-check and release build passed. Under Wine 10, 236 tests passed with six ignored. Verified installer upgrade, rollback and removal, portable mode, appearance, image chooser, retry and cover restart. Native Windows installation, removable drive, ACLs, keyboard, monitors, full gameplay and multiplayer remain open. |
 
 Update the handoff, checkboxes and journal after each session.

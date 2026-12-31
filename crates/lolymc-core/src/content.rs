@@ -28,9 +28,9 @@ impl Kind {
     }
     pub fn title(self) -> &'static str {
         match self {
-            Self::Mod => "Моды",
-            Self::ResourcePack => "Ресурспаки",
-            Self::ShaderPack => "Шейдеры",
+            Self::Mod => tr!(ui_mods),
+            Self::ResourcePack => tr!(catalog_resources),
+            Self::ShaderPack => tr!(content_shaders),
         }
     }
     pub fn supports(self, name: &str) -> bool {
@@ -47,10 +47,7 @@ impl Kind {
     }
     pub fn path(self, file: &str, enabled: bool) -> Result<String, String> {
         if !self.accepts(file) {
-            return Err(format!(
-                "Недопустимое имя для папки {} — {file}",
-                self.folder()
-            ));
+            return Err(tr!(content_invalid_name_in_folder, [file], self.folder()));
         }
         Ok(format!(
             "{}/{}{}",
@@ -71,9 +68,9 @@ impl Kind {
 impl fmt::Display for Kind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Mod => "Мод",
-            Self::ResourcePack => "Ресурспак",
-            Self::ShaderPack => "Шейдеры",
+            Self::Mod => tr!(content_mod),
+            Self::ResourcePack => tr!(content_resource_pack),
+            Self::ShaderPack => tr!(content_shaders),
         })
     }
 }
@@ -106,10 +103,10 @@ impl Origin {
     }
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Local => "Локальный файл",
+            Self::Local => tr!(catalog_local),
             Self::Modrinth { .. } => "Modrinth",
             Self::CurseForge { .. } => "CurseForge",
-            Self::Pack { .. } => "Модпак",
+            Self::Pack { .. } => tr!(catalog_pack),
         }
     }
 }
@@ -205,9 +202,9 @@ impl fmt::Display for Requirement {
             Self::Range(value) => f.write_str(value),
             Self::OneOf(items) | Self::All(items) => {
                 let separator = if matches!(self, Self::All(_)) {
-                    " и "
+                    tr!(content_and)
                 } else {
-                    " или "
+                    tr!(content_or)
                 };
                 for (idx, item) in items.iter().enumerate() {
                     if idx > 0 {

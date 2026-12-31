@@ -20,6 +20,7 @@ use std::{path::Path, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Instance {
+    config: std::path::PathBuf,
     entry: Entry,
     root: String,
 }
@@ -27,13 +28,18 @@ impl Instance {
     fn current(app: &App) -> Option<Self> {
         let entry = app.current()?.clone();
         let root = entry.settings(&app.data.defaults()).root;
-        Some(Self { entry, root })
+        Some(Self {
+            entry,
+            root,
+            config: app.store.as_ref()?.config_dir().to_owned(),
+        })
     }
 }
 
 pub struct State {
     instance: Option<Instance>,
     kind: Kind,
+    curse: bool,
     query: String,
     order: Order,
     hits: Option<Search>,
@@ -58,6 +64,7 @@ impl Default for State {
         Self {
             instance: None,
             kind: Kind::Mod,
+            curse: false,
             query: String::new(),
             order: Order::default(),
             hits: None,
@@ -82,6 +89,7 @@ impl Default for State {
 #[derive(Clone, Debug)]
 pub enum Action {
     Query(String),
+    Provider(bool),
     Kind(Kind),
     Order(Order),
     Search(usize),
@@ -198,12 +206,27 @@ impl State {
         };
         self.reset();
         let request = self.request;
+        let curse = self.curse;
+        let missing_key = tr!(catalog_key);
         let cancel = Cancel::default();
         self.busy = Some((label, cancel.clone()));
         let (tx, rx) = oneshot::channel();
         std::thread::spawn(move || {
             let result = (|| {
                 let api = Catalog::new(Target::from_entry(&instance.entry)?, cancel.clone())?;
+                let api = if curse {
+                    api.curseforge(&instance.config).map_err(|e| {
+                        if e.downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                        {
+                            missing_key.into()
+                        } else {
+                            e
+                        }
+                    })?
+                } else {
+                    api
+                };
                 work(api, instance, cancel)
             })();
             let _ = tx.send(result.map(Box::new).map_err(|e| e.to_string()));
@@ -211,7 +234,7 @@ impl State {
         Task::perform(rx, move |result| {
             Msg::Modrinth(Action::Fetched(
                 request,
-                result.unwrap_or_else(|_| Err("Запрос прерван.".into())),
+                result.unwrap_or_else(|_| Err(tr!(modrinth_request_interrupted).into())),
             ))
         })
     }
@@ -223,7 +246,7 @@ impl State {
         self.expanded = false;
         self.versions = PAGE_SIZE;
         self.fetch(
-            "Получаю описание и версии…",
+            tr!(modrinth_loading_description_and_versions),
             move |api, _, _| Ok(Response::Details(api.details(&id)?)),
         )
     }
@@ -293,6 +316,10 @@ impl App {
             return Task::none();
         }
         let _ = self.open_modrinth();
+        if replace.curse != self.modrinth.curse {
+            self.modrinth.curse = replace.curse;
+            self.modrinth.hits = None;
+        }
         self.modrinth.details(project, Some(replace))
     }
 
@@ -308,8 +335,7 @@ impl App {
     fn resume_modrinth_review(&mut self) {
         if self.pending_modrinth_review() {
             if !self.content.can_review() {
-                self.storage_error =
-                    "Завершите текущую проверку в разделе «Моды и ресурсы».".into();
+                self.storage_error = tr!(modrinth_finish_the_current_review_under).into();
                 return;
             }
             if let Some(plan) = self.modrinth.ready.take() {
@@ -351,8 +377,8 @@ impl App {
             });
             self.finish_job(
                 status,
-                "Файлы в кэше. Проверьте изменения в Modrinth перед установкой.",
-                "Не удалось подготовить файлы Modrinth",
+                tr!(modrinth_files_cached_review_catalog_changes),
+                tr!(modrinth_could_not_prepare_catalog_files),
             );
             if current {
                 if !success {
@@ -388,6 +414,19 @@ impl App {
         state.error.clear();
         match action {
             Action::Cancel => state.reset(),
+            Action::Provider(curse) => {
+                if curse != state.curse
+                    && state.details.is_none()
+                    && state.plan.is_none()
+                    && state.transfer.is_none()
+                {
+                    state.reset();
+                    state.curse = curse;
+                    state.hits = None;
+                    state.offset = 0;
+                    state.replace = None;
+                }
+            }
             Action::Query(q) => {
                 state.query = q;
                 state.hits = None;
@@ -405,7 +444,7 @@ impl App {
                 let query = state.query.clone();
                 let order = state.order;
                 state.replace = None;
-                return state.fetch("Ищу в Modrinth…", move |api, _, _| {
+                return state.fetch(tr!(modrinth_searching_catalog), move |api, _, _| {
                     Ok(Response::Hits(
                         offset,
                         api.search(&query, kind, order, offset)?,
@@ -443,14 +482,14 @@ impl App {
                 }
                 let replace = state.replace.clone();
                 return state.fetch(
-                    "Проверяю установленные файлы и зависимости…",
+                    tr!(modrinth_checking_installed_files_and_dependencies),
                     move |api, instance, cancel| {
                         let inventory =
                             content::scan(Path::new(&instance.root), &instance.entry, &cancel)?;
                         if let Some(old) = &replace
                             && !old.still_installed(&inventory)
                         {
-                            return Err("Исходный файл изменился. Обновите список файлов.".into());
+                            return Err(tr!(modrinth_source_file_changed_refresh_the).into());
                         }
                         Ok(Response::Plan(api.resolve(
                             file,
@@ -471,7 +510,8 @@ impl App {
                 let id = state.request;
                 state.transfer = Some(id);
                 let limit = self.data.limit_kib;
-                let cancel = self.start_job(&instance.entry, "Проверяю кэш Modrinth…".into());
+                let cancel =
+                    self.start_job(&instance.entry, tr!(modrinth_checking_catalog_cache).into());
                 let (tx, rx) = mpsc::unbounded();
                 let (complete, result) = oneshot::channel();
                 std::thread::spawn(move || {
@@ -497,7 +537,7 @@ impl App {
                     move |r| {
                         Msg::Modrinth(Action::Cached(
                             id,
-                            r.unwrap_or_else(|_| Err("Загрузка прервана.".into())),
+                            r.unwrap_or_else(|_| Err(tr!(modrinth_download_interrupted).into())),
                         ))
                     },
                 ));

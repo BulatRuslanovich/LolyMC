@@ -19,8 +19,12 @@ use std::{
 
 const MANIFEST: &str = "backup.json";
 const MANIFEST_LIMIT: u64 = 32 * 1024;
-const INVALID: &str = "Повреждённая или чужая резервная копия.";
-const DAMAGED: &str = "Состав или контрольная сумма копии изменились. Восстановление отменено.";
+fn invalid_message() -> &'static str {
+    tr!(backup_corrupt_backup_or_backup_from)
+}
+fn damaged_message() -> &'static str {
+    tr!(backup_backup_contents_or_checksum_changed)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Backup {
@@ -55,7 +59,7 @@ impl Manifest {
         self.seal = self.seal()?;
         let data = serde_json::to_vec_pretty(self)?;
         if data.len() as u64 > MANIFEST_LIMIT {
-            return Err("Слишком длинное описание копии.".into());
+            return Err(tr!(backup_backup_description_too_long).into());
         }
         atomic_write(&dir.join(MANIFEST), &data)
     }
@@ -64,16 +68,16 @@ impl Manifest {
         let path = local_path(path, MANIFEST)?;
         let meta = path.symlink_metadata()?;
         if !meta.is_file() || meta.len() > MANIFEST_LIMIT {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
         let mut bytes = Vec::new();
         File::open(path)?
             .take(MANIFEST_LIMIT + 1)
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MANIFEST_LIMIT {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
-        let manifest: Self = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+        let manifest: Self = serde_json::from_slice(&bytes).map_err(|_| invalid_message())?;
         let backup = &manifest.backup;
         if manifest.schema != 1
             || manifest.instance != instance
@@ -85,7 +89,7 @@ impl Manifest {
             || !manifest.sha256.bytes().all(|c| c.is_ascii_hexdigit())
             || manifest.seal != manifest.seal()?
         {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
         Ok(manifest)
     }
@@ -101,14 +105,14 @@ impl Vault {
 
     fn read_backup(&self, kind: BackupKind, id: &str) -> Result<(Manifest, PathBuf)> {
         if !id_ok(id) {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
         let parent = self.backup_dir(kind)?;
         let folder = local_path(&parent, id)?;
         let manifest = Manifest::read(&folder, &self.entry.id, kind, id)?;
         let data = local_path(&folder, "data")?;
         if !data.is_dir() {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
         Ok((manifest, data))
     }
@@ -175,8 +179,8 @@ impl Vault {
         cancel.check()?;
         let dir = self.instance()?;
         let lock = local_path(&dir, ".lolymc.lock")?;
-        let _instance = exclusive(&lock)
-            .map_err(|e| format!("Сборка занята. Завершите игру или текущую операцию. {e}"))?;
+        let _instance =
+            exclusive(&lock).map_err(|e| tr!(content_instance_busy_close_the_game, [e]))?;
         recover_locked(&dir)?;
         crate::content::recover_locked(&dir)?;
         report(Progress {
@@ -200,7 +204,7 @@ impl Vault {
                     .tempdir_in(&parent)?;
                 let dest = temp.path().join("data");
                 tree.copy(&world, &dest, Phase::Copy, cancel, &mut report)?;
-                publish_world(&dest, &parent, name, "копия")
+                publish_world(&dest, &parent, name, tr!(backup_copy))
             }
             Operation::SnapshotMods => {
                 let mods = local_path(&dir, "mods")?;
@@ -224,7 +228,7 @@ impl Vault {
                     || inventory.bytes != manifest.backup.bytes
                     || inventory.has_session()
                 {
-                    return Err(DAMAGED.into());
+                    return Err(damaged_message().into());
                 }
                 let parent = if world {
                     local_path(&dir, "saves")?
@@ -238,14 +242,14 @@ impl Vault {
                 let incoming = temp.path().join("data");
                 let hash = inventory.copy(&data, &incoming, Phase::Restore, cancel, &mut report)?;
                 if hash != manifest.sha256 {
-                    return Err(DAMAGED.into());
+                    return Err(damaged_message().into());
                 }
                 if world {
                     return publish_world(
                         &incoming,
                         &parent,
                         &manifest.backup.folder,
-                        "восстановлено",
+                        tr!(backup_restored),
                     );
                 }
                 let current = local_path(&dir, "mods")?;
@@ -271,7 +275,7 @@ impl Vault {
 
 fn publish_world(staged: &Path, parent: &Path, folder: &str, label: &str) -> Result<Outcome> {
     if !filename(folder) {
-        return Err(INVALID.into());
+        return Err(invalid_message().into());
     }
     let mut end = folder.len().min(175);
     while !folder.is_char_boundary(end) {
@@ -291,7 +295,7 @@ fn publish_world(staged: &Path, parent: &Path, folder: &str, label: &str) -> Res
         rename_new(staged, &path)?;
         return Ok(Outcome::World { folder: name });
     }
-    Err("Не удалось выбрать свободное имя мира.".into())
+    Err(tr!(backup_could_not_find_an_available).into())
 }
 
 /// Move the old tree aside only after the new tree and a durable undo copy
@@ -314,16 +318,12 @@ fn swap_mods(instance: &Path, current: &Path, incoming: &Path, original: &Invent
     {
         recover_locked(instance)?;
         let _ = fs::remove_dir(stash);
-        return Err("Моды изменились после создания снимка. Повторите восстановление.".into());
+        return Err(tr!(backup_mods_changed_after_the_snapshot).into());
     }
     if let Err(e) = rename_new(incoming, current) {
         // The journal and original are deliberately kept if rollback fails.
         if current.try_exists()? {
-            return Err(format!(
-                "Папка mods уже занята. Прежняя версия в {}. {e}",
-                previous.display()
-            )
-            .into());
+            return Err(tr!(backup_the_mods_folder_is_occupied, [e], previous.display()).into());
         }
         recover_locked(instance)?;
         let _ = fs::remove_dir(stash);

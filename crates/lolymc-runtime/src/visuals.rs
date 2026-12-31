@@ -49,18 +49,18 @@ fn read_image(path: &Path) -> Result<Option<DynamicImage>> {
         Err(e) => return Err(e.into()),
     };
     if is_link(&meta) || !meta.is_file() || meta.len() > MAX_BYTES {
-        return Err("Выберите обычный файл PNG или JPEG размером до 16 МиБ.".into());
+        return Err(tr!(visuals_choose_a_regular_png_or).into());
     }
     let mut bytes = vec![];
     File::open(path)?
         .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_BYTES {
-        return Err("Слишком большой файл изображения.".into());
+        return Err(tr!(visuals_image_file_too_large).into());
     }
     let mut reader = ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?;
     if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg)) {
-        return Err("Поддерживаются только PNG и JPEG.".into());
+        return Err(tr!(visuals_only_png_and_jpeg_are).into());
     }
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_EDGE);
@@ -74,7 +74,7 @@ fn read_image(path: &Path) -> Result<Option<DynamicImage>> {
         || u64::from(width) * u64::from(height) > MAX_PIXELS
         || decoder.total_bytes() > 64 * 1024 * 1024
     {
-        return Err("Слишком большое разрешение изображения.".into());
+        return Err(tr!(visuals_image_resolution_too_high).into());
     }
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
@@ -118,7 +118,7 @@ impl Slot {
             Self::Cover { root, id } if root.is_absolute() && valid_id(id) => {
                 local_path(root, &format!("instances/{id}/{COVER}"))
             }
-            _ => Err("Некорректная папка профиля или сборки.".into()),
+            _ => Err(tr!(visuals_invalid_profile_or_instance_folder).into()),
         }
     }
 
@@ -128,7 +128,7 @@ impl Slot {
     }
 
     pub fn prepare(&self, path: &Path) -> Result<Prepared> {
-        let input = read_image(path)?.ok_or("Изображение не найдено.")?;
+        let input = read_image(path)?.ok_or(tr!(visuals_image_missing))?;
         let pixels = normalize(input, matches!(self, Self::Avatar { .. }), false);
         let png = encode(&pixels)?;
         Ok(Prepared {
@@ -141,12 +141,19 @@ impl Slot {
     /// The caller previews and confirms replacement or removal for this slot.
     pub fn apply(&self, selected: Option<&Prepared>) -> Result<()> {
         if selected.is_some_and(|image| &image.slot != self) {
-            return Err("Профиль или сборка изменились. Выберите изображение снова.".into());
+            return Err(tr!(visuals_profile_or_instance_changed_select).into());
         }
         let path = self.path()?;
-        let parent = path.parent().ok_or("Не найдена папка изображения.")?;
+        let parent = path.parent().ok_or(tr!(visuals_image_folder_missing))?;
         let _lock = match self {
-            Self::Cover { .. } => Some(exclusive(&local_path(parent, ".lolymc.lock")?)?),
+            Self::Cover { .. } => {
+                // A portable library can be opened without its data drive.
+                // Keep the preview for retry without creating an empty instance.
+                if !parent.try_exists()? {
+                    return Err(tr!(visuals_instance_missing).into());
+                }
+                Some(exclusive(&local_path(parent, ".lolymc.lock")?)?)
+            }
             Self::Avatar { .. } => {
                 if selected.is_some() {
                     fs::create_dir_all(parent)?;
@@ -166,7 +173,7 @@ impl Slot {
 /// icon collection. The icon key denotes a single filename stem, never a path.
 pub fn foreign_cover(parent: &Path, key: Option<&str>) -> Result<Option<Vec<u8>>> {
     if !parent.is_absolute() || parent.components().any(|c| c == Component::ParentDir) {
-        return Err("Укажите полный путь к папке сборки.".into());
+        return Err(tr!(visuals_enter_the_full_instance_folder).into());
     }
     #[cfg(windows)]
     if let Some(Component::Prefix(prefix)) = parent.components().next()
@@ -175,12 +182,12 @@ pub fn foreign_cover(parent: &Path, key: Option<&str>) -> Result<Option<Vec<u8>>
             std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)
         )
     {
-        return Err("Выберите локальную папку сборки.".into());
+        return Err(tr!(visuals_select_a_local_instance_folder).into());
     }
     for dir in parent.ancestors() {
         let meta = dir.symlink_metadata()?;
         if !meta.is_dir() || is_link(&meta) {
-            return Err("Импорт обложки по ссылке запрещён.".into());
+            return Err(tr!(visuals_cannot_import_a_linked_cover).into());
         }
     }
     let mut icon = read_image(&local_path(parent, "icon.png")?)?;
@@ -193,12 +200,42 @@ pub fn foreign_cover(parent: &Path, key: Option<&str>) -> Result<Option<Vec<u8>>
         && let Some(base) = instances.parent()
     {
         if key.len() > 200 || key.contains('/') || !safe_relative(key) {
-            return Err("Некорректное имя значка сборки.".into());
+            return Err(tr!(visuals_invalid_instance_icon_name).into());
         }
         icon = read_image(&local_path(base, &format!("icons/{key}.png"))?)?;
     }
     icon.map(|input| encode(&normalize(input, false, false)))
         .transpose()
+}
+
+/// Ask the desktop again on focus, including after returning from Settings.
+/// Portals that don't expose desktop animation settings fall back to the
+/// saved launcher preference and environment overrides.
+pub async fn system_reduced_motion() -> bool {
+    #[cfg(target_os = "linux")]
+    if let Ok(settings) = ashpd::desktop::settings::Settings::new().await {
+        return matches!(
+            settings
+                .read::<bool>("org.gnome.desktop.interface", "enable-animations")
+                .await,
+            Ok(false)
+        );
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+        };
+        let mut enabled = 1_i32;
+        // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL into pvParam.
+        // The aligned i32 lives through this synchronous call.
+        let ok = unsafe {
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0)
+        };
+        ok != 0 && enabled == 0
+    }
+    #[cfg(not(windows))]
+    false
 }
 
 /// Explicit override also works in portable and headless environments.

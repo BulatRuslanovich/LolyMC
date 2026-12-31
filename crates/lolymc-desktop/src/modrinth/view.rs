@@ -2,7 +2,7 @@ use super::{Action, State};
 use crate::{
     App, Msg, Page,
     installer::size,
-    ui::{INK, LILAC, MEDIUM, MUTED, PANEL, REGULAR, action, bold, line, note, summary},
+    ui::{INK, MEDIUM, REGULAR, action, bold, colors, line, note, summary},
 };
 use iced::{
     Alignment, Element, Fill, border, color,
@@ -23,7 +23,7 @@ fn panel<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
         .width(Fill)
         .padding(16)
         .style(|_| container::Style {
-            background: Some(PANEL.into()),
+            background: Some(colors().panel.into()),
             border: border::rounded(12),
             ..Default::default()
         })
@@ -35,10 +35,18 @@ impl App {
         let state = &self.modrinth;
         let mut page = column![
             row![
-                bold("Modrinth", 28).width(Fill),
+                bold(
+                    if state.curse {
+                        "CurseForge"
+                    } else {
+                        "Modrinth"
+                    },
+                    28
+                )
+                .width(Fill),
                 state.busy.as_ref().map(|(label, _)| row![
                     note(label),
-                    control("Отмена", Action::Cancel, false)
+                    control(tr!(content_cancel), Action::Cancel, false)
                 ]
                 .spacing(12)
                 .align_y(Alignment::Center))
@@ -49,10 +57,12 @@ impl App {
         .spacing(16);
         let Some(instance) = &state.instance else {
             return page
-                .push(note(
-                    "Для поиска подходящих файлов сначала создайте сборку.",
+                .push(note(tr!(modrinth_create_an_instance_to_find)))
+                .push(action(
+                    tr!(modrinth_create_instance),
+                    Msg::Go(Page::Create),
+                    true,
                 ))
-                .push(action("Создать сборку", Msg::Go(Page::Create), true))
                 .into();
         };
         let loader = instance
@@ -70,11 +80,15 @@ impl App {
                         instance.entry.version
                     ))
                     .size(14)
-                    .color(MUTED)
+                    .color(colors().muted)
                 ]
                 .spacing(4)
                 .width(Fill),
-                action("Моды и ресурсы", Msg::Go(Page::Content), false)
+                action(
+                    tr!(content_mods_and_resources),
+                    Msg::Go(Page::Content),
+                    false
+                )
             ]
             .spacing(12)
             .align_y(Alignment::Center),
@@ -83,20 +97,18 @@ impl App {
             let (_, entry) = ready.target();
             let mut controls = row![].spacing(10);
             if self.pending_modrinth_review() && self.job.is_none() {
-                controls = controls.push(control("Проверить изменения", Action::Resume, true));
+                controls =
+                    controls.push(control(tr!(modrinth_review_changes), Action::Resume, true));
             }
-            controls = controls.push(control("Сбросить план", Action::Dismiss, false));
+            controls = controls.push(control(tr!(modrinth_discard_plan), Action::Dismiss, false));
             page = page.push(panel(
                 column![
-                    bold("Загрузка завершена", 18),
-                    text(format!(
-                        "Файлы для «{}» в кэше. Сборка не изменена.",
-                        entry.name
-                    )),
+                    bold(tr!(modrinth_download_complete), 18),
+                    text(tr!(modrinth_files_for_are_cached_the, entry.name)),
                     note(if self.pending_modrinth_review() {
-                        "Примените или сбросьте этот план перед следующей загрузкой."
+                        tr!(modrinth_apply_or_discard_this_plan)
                     } else {
-                        "Откройте Modrinth в исходной сборке или сбросьте план."
+                        tr!(modrinth_open_the_catalog_for_the)
                     }),
                     controls
                 ]
@@ -138,74 +150,89 @@ impl State {
         }
         categories = categories.push(space::horizontal()).push(control(
             if self.compact {
-                "С описаниями"
+                tr!(content_descriptions)
             } else {
-                "Компактно"
+                tr!(content_compact)
             },
             Action::Compact,
             self.compact,
         ));
         let mut page = column![
+            row![
+                crate::ui::tab(
+                    "Modrinth",
+                    Msg::Modrinth(Action::Provider(false)),
+                    !self.curse
+                ),
+                crate::ui::tab(
+                    "CurseForge",
+                    Msg::Modrinth(Action::Provider(true)),
+                    self.curse
+                )
+            ]
+            .spacing(8),
             categories,
             row![
-                crate::ui::field("Название или ключевые слова", &self.query)
+                crate::ui::field(tr!(modrinth_name_or_keywords), &self.query)
                     .on_input(|s| Msg::Modrinth(Action::Query(s)))
                     .on_submit(Msg::Modrinth(Action::Search(0)))
                     .padding(11)
                     .width(Fill),
-                crate::ui::choice(Order::ALL, Some(self.order), |v| Msg::Modrinth(
-                    Action::Order(v)
-                ))
+                crate::ui::choice(Order::ALL, Some(self.order), |v| {
+                    Msg::Modrinth(Action::Order(v))
+                })
                 .padding(11),
-                control("Найти", Action::Search(0), true),
+                control(tr!(modrinth_search), Action::Search(0), true),
             ]
             .spacing(10)
             .align_y(Alignment::Center)
         ]
         .spacing(14);
         if !mods {
-            page = page.push(note(
-                "В Vanilla можно установить ресурспак. Для модов нужна сборка с загрузчиком.",
-            ));
+            page = page.push(note(tr!(modrinth_vanilla_supports_resource_packs_mods)));
         }
         if self.kind == Kind::ShaderPack {
-            page=page.push(note("Для шейдеров нужен совместимый движок, например Iris. Он устанавливается отдельно."));
+            page = page.push(note(tr!(modrinth_shaders_need_a_compatible_engine)));
         }
         if self.replace.is_some() {
-            page = page.push(control("К установленным файлам", Action::Back, false));
+            page = page.push(control(tr!(modrinth_installed_files), Action::Back, false));
         }
         let Some(results) = &self.hits else {
             if self.busy.is_none() && self.error.is_empty() {
                 page = page.push(crate::ui::empty(
                     crate::ui::Motif::Compass,
-                    "Поиск в Modrinth",
-                    "Введите название проекта или нажмите «Найти» для просмотра каталога. Версия игры и загрузчик уже учтены.",
+                    if self.curse {
+                        tr!(modrinth_search_curseforge)
+                    } else {
+                        tr!(modrinth_search_modrinth)
+                    },
+                    tr!(modrinth_enter_a_name_or_select),
                 ));
             }
             return page.into();
         };
         let mut navigation = row![
-            text(format!(
-                "Найдено {}    ·    Страница {}",
+            text(tr!(
+                modrinth_results_page,
                 results.total_hits,
                 self.offset / PAGE_SIZE + 1
             ))
             .size(14)
-            .color(MUTED),
+            .color(colors().muted),
             space::horizontal(),
         ]
         .align_y(Alignment::Center)
         .spacing(8);
         if self.offset > 0 {
             navigation = navigation.push(control(
-                "Назад",
+                tr!(content_back),
                 Action::Search(self.offset.saturating_sub(PAGE_SIZE)),
                 false,
             ));
         }
         if self.offset.saturating_add(PAGE_SIZE) < results.total_hits {
             navigation = navigation.push(control(
-                "Далее",
+                tr!(content_next),
                 Action::Search(self.offset + PAGE_SIZE),
                 false,
             ));
@@ -217,8 +244,8 @@ impl State {
             return page
                 .push(crate::ui::empty(
                     crate::ui::Motif::Compass,
-                    "Ничего не найдено",
-                    "Попробуйте другое название или категорию.",
+                    tr!(modrinth_nothing_found),
+                    tr!(modrinth_try_another_name_or_category),
                 ))
                 .into();
         }
@@ -226,23 +253,34 @@ impl State {
             let mut details = column![line(&hit.title, 17, MEDIUM, INK)]
                 .spacing(4)
                 .width(Fill);
-            let mut byline = hit.author.clone().unwrap_or_else(|| "Modrinth".into());
+            let mut byline = hit.author.clone().unwrap_or_else(|| {
+                if self.curse {
+                    "CurseForge".into()
+                } else {
+                    "Modrinth".into()
+                }
+            });
             if let Some(version) = &hit.latest_version {
-                byline.push_str(&format!("   ·   ID версии {version}"));
+                byline.push_str(&tr!(modrinth_version_id, [version]));
             }
-            byline.push_str(&format!("   ·   Загрузок {}", hit.downloads));
+            byline.push_str(&tr!(modrinth_downloads, hit.downloads));
             if !self.compact {
                 details = details
-                    .push(line(byline.clone(), 14, REGULAR, LILAC))
+                    .push(line(byline.clone(), 14, REGULAR, colors().accent))
                     .push(summary(&hit.description));
             }
             let card = row![
                 icons.icon(hit.icon_url.as_deref().unwrap_or_default(), &hit.title, 40),
                 details,
-                self.compact.then(|| line(byline, 14, REGULAR, MUTED)),
-                control("Подробнее", Action::Project(hit.id.clone()), false)
-                    .id(format!("project-{}", hit.id))
-                    .tooltip(&hit.title)
+                self.compact
+                    .then(|| line(byline, 14, REGULAR, colors().muted)),
+                control(
+                    tr!(modrinth_details),
+                    Action::Project(hit.id.clone()),
+                    false
+                )
+                .id(format!("project-{}", hit.id))
+                .tooltip(&hit.title)
             ]
             .spacing(16)
             .align_y(Alignment::Center);
@@ -261,9 +299,9 @@ impl State {
             row![
                 control(
                     if self.replace.is_some() {
-                        "К файлам"
+                        tr!(modrinth_back_to_files)
                     } else {
-                        "К поиску"
+                        tr!(modrinth_back_to_search)
                     },
                     Action::Back,
                     false
@@ -273,8 +311,12 @@ impl State {
                     .spacing(4)
                     .width(Fill),
                 action(
-                    "Страница проекта",
-                    Msg::Link(format!("https://modrinth.com/{}/{}", p.project_type, p.id)),
+                    tr!(content_project_page),
+                    Msg::Link(if self.curse {
+                        format!("https://www.curseforge.com/projects/{}", p.id)
+                    } else {
+                        format!("https://modrinth.com/{}/{}", p.project_type, p.id)
+                    }),
                     false
                 )
             ]
@@ -283,12 +325,15 @@ impl State {
             text(&p.description).size(16),
         ]
         .spacing(12);
+        if self.curse && details.choices.is_empty() {
+            page = page.push(note(tr!(catalog_manual)));
+        }
         if !p.body.is_empty() {
             page = page.push(control(
                 if self.expanded {
-                    "Скрыть описание"
+                    tr!(modrinth_hide_description)
                 } else {
-                    "Описание автора"
+                    tr!(modrinth_author_description)
                 },
                 Action::Expand,
                 false,
@@ -303,12 +348,13 @@ impl State {
         }
         if let Some(old) = &self.replace {
             page = page.push(
-                text(format!(
-                    "Установлен файл {}    ·    ID версии {}",
-                    old.path, old.version
+                text(tr!(
+                    modrinth_installed_file_version_id,
+                    old.path,
+                    old.version
                 ))
                 .size(15)
-                .color(LILAC),
+                .color(colors().accent),
             );
         }
         let mut choices = details
@@ -319,12 +365,12 @@ impl State {
             .peekable();
         page = page.push(
             row![
-                bold("Подходящие версии", 18).width(Fill),
+                bold(tr!(modrinth_compatible_versions), 18).width(Fill),
                 control(
                     if self.prerelease {
-                        "Включены бета и альфа"
+                        tr!(modrinth_beta_and_alpha_enabled)
                     } else {
-                        "Только релизы"
+                        tr!(modrinth_releases_only)
                     },
                     Action::Prerelease,
                     self.prerelease
@@ -335,9 +381,9 @@ impl State {
         );
         if choices.peek().is_none() {
             page = page.push(note(if details.choices.is_empty() {
-                "Нет подходящих клиентских файлов для этой сборки."
+                tr!(modrinth_no_compatible_client_files_for)
             } else {
-                "Стабильных выпусков нет. Можно включить тестовые версии."
+                tr!(modrinth_no_stable_releases_you_can)
             }));
         }
         for (index, file) in choices.by_ref().take(self.versions) {
@@ -347,9 +393,9 @@ impl State {
                 .as_ref()
                 .is_some_and(|old| old.version == file.version)
             {
-                text("Установлена").color(LILAC).into()
+                text(tr!(modrinth_installed)).color(colors().accent).into()
             } else {
-                control("Выбрать", Action::Select(index), true).into()
+                control(tr!(modrinth_select), Action::Select(index), true).into()
             };
             page = page.push(panel(
                 row![
@@ -361,7 +407,7 @@ impl State {
                             size(file.artifact.size)
                         ))
                         .size(14)
-                        .color(MUTED),
+                        .color(colors().muted),
                         note(&file.filename)
                     ]
                     .spacing(5)
@@ -373,7 +419,7 @@ impl State {
             ));
         }
         if choices.peek().is_some() {
-            page = page.push(control("Ещё версии", Action::More, false));
+            page = page.push(control(tr!(modrinth_more_versions), Action::More, false));
         }
         page.into()
     }
@@ -381,21 +427,16 @@ impl State {
 
 fn review(plan: &Plan, busy: bool, pending: bool) -> Element<'_, Msg> {
     let mut page = column![
-        bold("Файлы и обязательные зависимости", 21),
-        text(format!(
-            "{} файлов    ·    {}",
-            plan.files.len(),
-            size(plan.bytes())
-        ))
-        .color(LILAC),
-        note("Сначала файлы попадут в кэш. Изменения в сборке потребуют отдельного подтверждения."),
+        bold(tr!(modrinth_files_and_required_dependencies), 21),
+        text(tr!(modrinth_files, plan.files.len(), size(plan.bytes()))).color(colors().accent),
+        note(tr!(modrinth_files_will_be_cached_first)),
     ]
     .spacing(12);
     for (index, file) in plan.files.iter().enumerate() {
         let label = if index == 0 {
-            "Основной файл"
+            tr!(modrinth_main_file)
         } else {
-            "Обязательная зависимость"
+            tr!(modrinth_required_dependency)
         };
         let previous = plan.replacement(&file.project);
         let destination = file
@@ -406,22 +447,26 @@ fn review(plan: &Plan, busy: bool, pending: bool) -> Element<'_, Msg> {
             let disabled = if old.enabled {
                 ""
             } else {
-                "    ·    останется отключённым"
+                tr!(modrinth_stays_disabled)
             };
-            text(format!(
-                "{label}    ·    Заменить {} (ID {}){disabled}",
-                old.path, old.version
+            text(tr!(
+                modrinth_replace_id,
+                [disabled, label],
+                old.path,
+                old.version
             ))
             .color(color!(0xffce98))
         } else {
-            text(format!("{label}    ·    Добавить")).color(MUTED)
+            text(tr!(modrinth_add, [label])).color(colors().muted)
         };
         page = page.push(panel(
             column![
                 change.size(14),
                 row![
                     bold(&file.title, 17).width(Fill),
-                    text(size(file.artifact.size)).size(14).color(MUTED)
+                    text(size(file.artifact.size))
+                        .size(14)
+                        .color(colors().muted)
                 ]
                 .spacing(10),
                 text(format!(
@@ -429,7 +474,7 @@ fn review(plan: &Plan, busy: bool, pending: bool) -> Element<'_, Msg> {
                     file.number, file.channel, file.version
                 ))
                 .size(14)
-                .color(LILAC),
+                .color(colors().accent),
                 text(destination).size(14),
             ]
             .spacing(6),
@@ -438,11 +483,20 @@ fn review(plan: &Plan, busy: bool, pending: bool) -> Element<'_, Msg> {
     for message in &plan.notes {
         page = page.push(note(message));
     }
-    let mut controls = row![control("К версиям", Action::Back, false)].spacing(12);
+    let mut controls =
+        row![control(tr!(modrinth_back_to_versions), Action::Back, false)].spacing(12);
     if busy {
-        controls = controls.push(action("Открыть активность", Msg::Go(Page::Activity), false));
+        controls = controls.push(action(
+            tr!(modrinth_open_activity),
+            Msg::Go(Page::Activity),
+            false,
+        ));
     } else if !pending {
-        controls = controls.push(control("Скачать и проверить", Action::Download, true));
+        controls = controls.push(control(
+            tr!(modrinth_download_and_verify),
+            Action::Download,
+            true,
+        ));
     }
     page.push(controls).into()
 }

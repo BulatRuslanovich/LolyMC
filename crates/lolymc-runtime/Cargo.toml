@@ -1,4 +1,5 @@
 [package]
+license.workspace = true
 publish = false
 name = "lolymc-runtime"
 version = "0.0.1-dev"
@@ -26,7 +27,11 @@ open = "5"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
 
 [[example]]
 name = "package"
 path = "../../packaging/package.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }

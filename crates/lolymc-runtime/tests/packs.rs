@@ -755,3 +755,50 @@ fn import_refuses_inconsistent_local_and_directory_names_before_review() {
     assert!(Plan::inspect(&file, &cancel).is_err());
     assert_eq!(dir.path().read_dir().unwrap().count(), 1);
 }
+
+#[test]
+#[ignore = "requires LOLYMC_TEST_VOLUME on an isolated 8–32 MiB test filesystem"]
+fn disk_full_during_extraction_preserves_source_and_allows_retry() {
+    let volume = std::env::var_os("LOLYMC_TEST_VOLUME").expect("missing test volume");
+    let temp = tempfile::tempdir_in(volume).unwrap();
+    let root = temp.path();
+    assert!((8 * 1024 * 1024..=32 * 1024 * 1024).contains(&fs2::total_space(root).unwrap()));
+    let source = zip(&[
+        ("manifest.json", &cf(vec![])),
+        ("overrides/config/data", &vec![0x42; 1024 * 1024]),
+    ]);
+    let file = root.join("pack.zip");
+    fs::write(&file, &source).unwrap();
+    let cancel = Cancel::default();
+    let plan = Plan::inspect(&file, &cancel).unwrap();
+    let pressure = root.join("pressure");
+    let error = plan
+        .apply(root, "name", 0, &cancel, |event| {
+            if matches!(event, Progress::Stage(_)) && !pressure.exists() {
+                let bytes = fs2::available_space(root)
+                    .unwrap()
+                    .checked_sub(128 * 1024)
+                    .unwrap();
+                fs::write(&pressure, vec![0x51; bytes as usize]).unwrap();
+            }
+        })
+        .unwrap_err();
+    assert_eq!(
+        error.downcast_ref::<std::io::Error>().map(|e| e.kind()),
+        Some(std::io::ErrorKind::StorageFull),
+        "{error}"
+    );
+    fs::remove_file(pressure).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), source);
+    assert!(
+        fs::read_dir(root.join("instances"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    let entry = apply(&plan, root);
+    assert_eq!(
+        fs::read(instance_dir(root, &entry).unwrap().join("config/data")).unwrap(),
+        vec![0x42; 1024 * 1024]
+    );
+}

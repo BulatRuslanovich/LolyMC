@@ -4,10 +4,14 @@ use iced::widget::{Column, column};
 impl App {
     fn versions(&self) -> Column<'_, Msg> {
         let f = &self.form;
-        let mut form = column![caption("Версия Minecraft")].spacing(10);
-        let mut selection = row![input("Например, 1.21.1", &f.version, Change::Version)]
-            .spacing(10)
-            .align_y(Alignment::Center);
+        let mut form = column![caption(tr!(transfer_minecraft_version))].spacing(10);
+        let mut selection = row![input(
+            tr!(transfer_for_example_1_21_1),
+            &f.version,
+            Change::Version
+        )]
+        .spacing(10)
+        .align_y(Alignment::Center);
         if !self.installer.versions.is_empty() {
             let opts = self
                 .installer
@@ -18,19 +22,19 @@ impl App {
                 .collect::<Vec<_>>();
             selection = selection.push(
                 choice(opts, None::<String>, |v| Msg::Edit(Change::Version(v)))
-                    .placeholder("Из списка")
+                    .placeholder(tr!(transfer_from_list))
                     .width(134),
             );
         }
         if !self.demo {
             selection = if self.installer.loading {
-                selection.push(note("Загрузка…"))
+                selection.push(note(tr!(transfer_loading)))
             } else {
                 selection.push(action(
                     if self.installer.versions.is_empty() {
-                        "Получить версии"
+                        tr!(ui_get_versions)
                     } else {
-                        "Обновить список"
+                        tr!(content_refresh_list)
                     },
                     Msg::Install(Action::Refresh),
                     false,
@@ -41,7 +45,7 @@ impl App {
         if !self.installer.versions.is_empty() {
             form = form.push(
                 iced::widget::checkbox(self.installer.snapshots)
-                    .label("Показывать снапшоты")
+                    .label(tr!(ui_show_snapshots))
                     .on_toggle(|v| Msg::Install(Action::Snapshots(v))),
             );
         }
@@ -55,10 +59,10 @@ impl App {
         ] {
             choices = choices.push(tab(name, Msg::Edit(Change::Loader(kind)), f.kind == kind));
         }
-        form = form.push(caption("Загрузчик")).push(choices);
+        form = form.push(caption(tr!(transfer_loader))).push(choices);
         if let Some(kind) = f.kind {
             let mut loader = row![input(
-                "Версия загрузчика",
+                tr!(transfer_loader_version),
                 &f.loader_version,
                 Change::LoaderVersion
             )]
@@ -79,16 +83,16 @@ impl App {
                     choice(list, None::<String>, |v| {
                         Msg::Edit(Change::LoaderVersion(v))
                     })
-                    .placeholder("Из списка")
+                    .placeholder(tr!(transfer_from_list))
                     .width(134),
                 );
             }
             if !self.demo {
                 loader = if self.installer.loader_busy {
-                    loader.push(note("Загрузка…"))
+                    loader.push(note(tr!(transfer_loading)))
                 } else {
                     loader.push(action(
-                        "Подобрать версию",
+                        tr!(transfer_find_version),
                         Msg::Install(Action::LoaderList),
                         false,
                     ))
@@ -98,7 +102,7 @@ impl App {
             if choices.is_some() {
                 form = form.push(
                     iced::widget::checkbox(self.installer.prereleases)
-                        .label("Показать тестовые версии загрузчика")
+                        .label(tr!(ui_show_prerelease_loaders))
                         .on_toggle(|v| Msg::Install(Action::Prereleases(v))),
                 );
             }
@@ -108,22 +112,22 @@ impl App {
     }
     fn defaults_form(&self) -> Element<'_, Msg> {
         let f = &self.form;
-        let nick = field("Например, Steve", &f.profile)
+        let nick = field(tr!(ui_for_example_steve), &f.profile)
             .id("profile-nick")
             .on_input(|s| Msg::Edit(Change::Profile(s)));
         let fields = column![
-            caption("Игровой ник"),
+            caption(tr!(ui_player_name)),
             nick,
             note(if self.page == Page::Welcome {
-                "От 1 до 16 символов. Подойдут латинские буквы, цифры и знак _."
+                tr!(ui_use_1_16_latin_letters)
             } else {
-                "При смене ника меняется ID игрока. На серверах могут измениться инвентарь и права."
+                tr!(ui_changing_your_name_changes_your)
             }),
             space::vertical().height(2),
-            caption("Папка для новых сборок"),
+            caption(tr!(ui_folder_for_new_instances)),
             row![
-                input("Полный путь", &f.root, Change::Root),
-                action("Выбрать", Msg::BrowseRoot, false).id("browse-root")
+                input(tr!(ui_full_path), &f.root, Change::Root),
+                action(tr!(modrinth_select), Msg::BrowseRoot, false).id("browse-root")
             ]
             .spacing(10),
         ]
@@ -133,33 +137,37 @@ impl App {
 
     fn advanced_form(&self, global: bool) -> Element<'_, Msg> {
         let f = &self.form;
-        let mut form = column![heading(Glyph::Settings, "Параметры запуска")].spacing(12);
+        let mut form = column![heading(Glyph::Settings, tr!(ui_launch_options))].spacing(12);
         if !global {
             let profiles = choice(self.data.profiles.as_slice(), None::<String>, |v| {
                 Msg::Edit(Change::Profile(v))
             })
-            .placeholder("Из списка")
+            .placeholder(tr!(transfer_from_list))
             .width(152);
             let player = row![
-                input("Ник для сборки", &f.profile, Change::Profile),
+                input(tr!(ui_instance_player_name), &f.profile, Change::Profile),
                 profiles,
-                action("Сбросить", Msg::Edit(Change::Profile(String::new())), false)
+                action(
+                    tr!(packs_reset),
+                    Msg::Edit(Change::Profile(String::new())),
+                    false
+                )
             ]
             .spacing(8);
             form = form
-                .push(note("Пустые поля наследуют общие настройки. Выбранный профиль закрепится за сборкой."))
-                .push(caption("Профиль игрока"))
+                .push(note(tr!(ui_blank_fields_use_global_settings)))
+                .push(caption(tr!(ui_player_profile)))
                 .push(player);
             if self.page == Page::Create {
-                form = form.push(caption("Папка данных")).push(input(
-                    "По умолчанию",
+                form = form.push(caption(tr!(ui_data_folder))).push(input(
+                    tr!(ui_default),
                     &f.root,
                     Change::Root,
                 ));
             }
         } else {
-            form = form.push(caption("Лимит загрузки, КиБ/с")).push(input(
-                "0 — без ограничения",
+            form = form.push(caption(tr!(ui_download_limit_kib_s))).push(input(
+                tr!(ui_0_for_unlimited),
                 &f.limit,
                 Change::Limit,
             ));
@@ -167,22 +175,22 @@ impl App {
         form.push(caption("Java x64"))
             .push(
                 row![
-                    input("auto или путь к Java", &f.java, Change::Java),
-                    action("Выбрать", Msg::BrowseJava, false).id("browse-java")
+                    input(tr!(ui_auto_or_path_to_java), &f.java, Change::Java),
+                    action(tr!(modrinth_select), Msg::BrowseJava, false).id("browse-java")
                 ]
                 .spacing(8),
             )
             .push(
                 row![
                     column![
-                        caption("Память, МиБ"),
-                        input("Авто", &f.memory, Change::Memory)
+                        caption(tr!(ui_memory_mib)),
+                        input(tr!(ui_auto), &f.memory, Change::Memory)
                     ]
                     .spacing(8)
                     .width(138),
                     column![
-                        caption("Параметры JVM"),
-                        input("Например, -XX:+UseG1GC", &f.jvm, Change::Jvm)
+                        caption(tr!(ui_jvm_arguments)),
+                        input(tr!(ui_for_example_xx_useg1gc), &f.jvm, Change::Jvm)
                     ]
                     .spacing(8)
                 ]
@@ -194,8 +202,8 @@ impl App {
     fn instance_form(&self) -> Element<'_, Msg> {
         let f = &self.form;
         let mut form = column![
-            caption("Название сборки"),
-            field("Например, Мой мир", &f.name)
+            caption(tr!(ui_instance_name)),
+            field(tr!(ui_for_example_my_world), &f.name)
                 .id("instance-name")
                 .on_input(|s| Msg::Edit(Change::Name(s))),
         ]
@@ -203,19 +211,21 @@ impl App {
         if self.page == Page::Create {
             form = form.push(self.versions());
             if self.loading.visible {
-                form = form.push(note("Получаем доступные версии…"));
+                form = form.push(note(tr!(ui_loading_available_versions)));
             }
         }
-        form = form
-            .push(caption("Группа"))
-            .push(input("Необязательно", &f.group, Change::Group));
+        form = form.push(caption(tr!(ui_group))).push(input(
+            tr!(ui_optional),
+            &f.group,
+            Change::Group,
+        ));
         panel(form)
     }
 
     fn instance_preview(&self) -> Element<'_, Msg> {
         let f = &self.form;
         let name = if f.name.trim().is_empty() {
-            "Новая сборка"
+            tr!(transfer_new_instance)
         } else {
             f.name.trim()
         };
@@ -242,16 +252,19 @@ impl App {
             bold(name, 18),
             text(version)
                 .size(14)
-                .color(MUTED)
+                .color(colors().muted)
                 .wrapping(text::Wrapping::WordOrGlyph),
-            row![self.avatar(nick, 28), line(nick, 14, MEDIUM, LILAC)]
-                .spacing(8)
-                .align_y(Alignment::Center)
+            row![
+                self.avatar(nick, 28),
+                line(nick, 14, MEDIUM, colors().accent)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
         ]
         .spacing(12);
         container(column![scene, container(details).padding(14)].width(Fill))
             .padding(4)
-            .style(|_| container::background(PANEL).border(border::rounded(12)))
+            .style(|_| container::background(colors().panel).border(border::rounded(12)))
             .into()
     }
 
@@ -260,6 +273,13 @@ impl App {
         let welcome = self.page == Page::Welcome;
         let global = matches!(self.page, Page::Welcome | Page::Settings);
         let mut page = column![].spacing(if self.layout().short { 12 } else { 20 });
+        let languages = || {
+            row![
+                tab("Русский", Msg::Edit(Change::English(false)), !f.english),
+                tab("English", Msg::Edit(Change::English(true)), f.english)
+            ]
+            .spacing(8)
+        };
         if welcome {
             page = page
                 .push(artwork::cover(
@@ -271,10 +291,12 @@ impl App {
                     row![
                         icons::mark(44),
                         column![
-                            bold("Добро пожаловать в LolyMC", 28),
-                            note("Для локального профиля не нужны регистрация и интернет.")
+                            bold(tr!(ui_welcome_to_lolymc), 28),
+                            note(tr!(ui_local_profiles_work_offline_without))
                         ]
                         .spacing(4)
+                        .width(Fill),
+                        languages()
                     ]
                     .spacing(14)
                     .align_y(Alignment::Center),
@@ -282,9 +304,9 @@ impl App {
         } else {
             page = page.push(bold(
                 match self.page {
-                    Page::Settings => "Настройки",
-                    Page::Create => "Новая сборка",
-                    _ => "Параметры сборки",
+                    Page::Settings => tr!(ui_settings),
+                    Page::Create => tr!(transfer_new_instance),
+                    _ => tr!(ui_instance_settings),
                 },
                 28,
             ));
@@ -297,11 +319,35 @@ impl App {
         .spacing(16)
         .width(Fill);
         if global {
+            use lolymc_runtime::storage::Appearance;
+            let mut themes = row![].spacing(8);
+            for (name, theme) in [
+                (tr!(ui_lavender), Appearance::Lavender),
+                (tr!(ui_mint), Appearance::Mint),
+                (tr!(ui_contrast), Appearance::Contrast),
+            ] {
+                themes = themes.push(tab(
+                    name,
+                    Msg::Edit(Change::Appearance(theme)),
+                    f.appearance == theme,
+                ));
+            }
+            if !welcome {
+                form = form.push(
+                    column![
+                        caption(tr!(ui_language)),
+                        languages(),
+                        caption(tr!(ui_theme)),
+                        themes
+                    ]
+                    .spacing(10),
+                );
+            }
             // The native switch handles pointer events only. Use Control for
             // both pointer and keyboard activation, and the switch for drawing.
             use iced::widget::toggler;
             let is_toggled = !f.reduced_motion;
-            let label = "Анимации интерфейса";
+            let label = tr!(ui_interface_animations);
             let switch = toggler(is_toggled).label(label).style(move |theme, _| {
                 toggler::default(theme, toggler::Status::Active { is_toggled })
             });
@@ -313,9 +359,9 @@ impl App {
             ));
         }
         let label = if f.advanced {
-            "Скрыть дополнительные параметры"
+            tr!(ui_hide_advanced_settings)
         } else {
-            "Дополнительные параметры"
+            tr!(ui_advanced_settings)
         };
         form = form.push(
             icon_button(
@@ -336,18 +382,39 @@ impl App {
         if self.job.is_some() && self.page == Page::Create {
             form = form.push(self.task_info());
         }
+        if global && !welcome && !self.demo {
+            let enabled = f.check_updates;
+            let label = tr!(ui_check_for_updates_at_startup);
+            let switch = iced::widget::toggler(enabled)
+                .label(label)
+                .style(move |theme, _| {
+                    iced::widget::toggler::default(
+                        theme,
+                        iced::widget::toggler::Status::Active {
+                            is_toggled: enabled,
+                        },
+                    )
+                });
+            let updates = Control::new(
+                label,
+                container(switch).padding([0, 12]).center_y(40),
+                Some(Msg::Edit(Change::CheckUpdates(!enabled))),
+                Style::Plain,
+            );
+            form = form.push(panel(column![updates, self.update_panel()].spacing(8)));
+        }
         form = form.push(
             row![
                 action(
                     match self.page {
-                        Page::Welcome => "Начать",
-                        Page::Create => "Создать сборку",
-                        _ => "Сохранить",
+                        Page::Welcome => tr!(ui_get_started),
+                        Page::Create => tr!(modrinth_create_instance),
+                        _ => tr!(ui_save),
                     },
                     Msg::Submit,
                     true
                 ),
-                (!welcome).then(|| action("Отмена", Msg::Back, false))
+                (!welcome).then(|| action(tr!(content_cancel), Msg::Back, false))
             ]
             .spacing(12),
         );
@@ -359,16 +426,16 @@ impl App {
                 column![
                     self.avatar(&self.data.nick, 56),
                     bold(&self.data.nick, 20),
-                    note("Активный профиль"),
-                    action("Профили", Msg::Go(Page::Profiles), false)
+                    note(tr!(ui_active_profile)),
+                    action(tr!(ui_profiles), Msg::Go(Page::Profiles), false)
                 ]
                 .spacing(10),
             )
         } else {
             let tip = if self.page == Page::Create {
-                "После создания вы увидите размер загрузки и сможете проверить файлы перед установкой."
+                tr!(ui_after_creation_review_files_and)
             } else {
-                "Для смены версии игры или загрузчика создайте копию сборки."
+                tr!(ui_make_a_copy_to_change)
             };
             column![self.instance_preview(), note(tip)]
                 .spacing(16)

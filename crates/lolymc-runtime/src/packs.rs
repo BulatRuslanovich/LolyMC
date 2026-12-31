@@ -30,7 +30,9 @@ use std::{
 };
 use url::Url;
 
-const CHANGED: &str = "Файлы изменились после проверки. Откройте пакет заново.";
+fn changed_message() -> &'static str {
+    tr!(packs_files_changed_after_verification_reopen)
+}
 pub(crate) const MR: &str = "modrinth.index.json";
 pub(crate) const CF: &str = "manifest.json";
 
@@ -138,7 +140,7 @@ fn manifest(path: &Path) -> Result<PathBuf> {
     let path = std::path::absolute(path)?;
     let meta = path.symlink_metadata()?;
     if is_link(&meta) {
-        return Err("Пакет не должен быть ссылкой.".into());
+        return Err(tr!(packs_a_pack_cannot_be_a).into());
     }
     if meta.is_dir() {
         let mr = local_path(&path, MR)?;
@@ -146,11 +148,11 @@ fn manifest(path: &Path) -> Result<PathBuf> {
         return match (mr.is_file(), cf.is_file()) {
             (true, false) => Ok(mr),
             (false, true) => Ok(cf),
-            _ => Err("Выберите папку с одним manifest.json или modrinth.index.json.".into()),
+            _ => Err(tr!(packs_choose_a_folder_with_one).into()),
         };
     }
     if !meta.is_file() {
-        return Err("Выберите обычный файл пакета.".into());
+        return Err(tr!(packs_choose_a_regular_pack_file).into());
     }
     Ok(path)
 }
@@ -159,7 +161,7 @@ fn parse(name: &str, bytes: &[u8]) -> Result<Description> {
     Ok(match name {
         MR => ModrinthIndex::parse(bytes)?,
         CF => packs::curseforge(bytes)?,
-        _ => return Err("Неизвестный формат пакета.".into()),
+        _ => return Err(tr!(packs_unknown_pack_format).into()),
     })
 }
 
@@ -176,11 +178,11 @@ fn walk(
         let name = entry
             .file_name()
             .into_string()
-            .map_err(|_| "Имя файла не в UTF-8.")?;
+            .map_err(|_| tr!(packs_file_name_is_not_utf))?;
         let rel = format!("{prefix}/{name}");
         let meta = entry.path().symlink_metadata()?;
         if is_link(&meta) || !(meta.is_dir() || meta.is_file()) {
-            return Err(format!("В папке пакета есть ссылка или специальный файл — {rel}").into());
+            return Err(tr!(packs_the_pack_folder_contains_a, [rel]).into());
         }
         let bytes = if meta.is_file() { meta.len() } else { 0 };
         paths.add(&rel, meta.is_dir(), bytes)?;
@@ -202,7 +204,7 @@ impl Plan {
             .file_name()
             .and_then(|v| v.to_str())
             .unwrap_or_default();
-        let base = path.parent().ok_or("Нет папки пакета.")?;
+        let base = path.parent().ok_or(tr!(import_missing_pack_folder))?;
         let zipped = !matches!(name, CF | MR);
         let mut files = vec![];
         let (mut description, checksum) = if zipped {
@@ -211,9 +213,7 @@ impl Plan {
                 (Some(_), None) => MR,
                 (None, Some(_)) => CF,
                 _ => {
-                    return Err(
-                        "В корне ZIP нужен один manifest.json или modrinth.index.json.".into(),
-                    );
+                    return Err(tr!(packs_expected_one_manifest_json_or).into());
                 }
             };
             let doc = parse(name, &archive::index(&mut zip, name)?)?;
@@ -279,9 +279,9 @@ impl Plan {
             }
         }
         if skipped > 0 {
-            description.notes.push(format!(
-                "Пропущено служебных или неподдерживаемых файлов — {skipped}."
-            ));
+            description
+                .notes
+                .push(tr!(packs_skipped_internal_or_unsupported_files, [skipped]));
         }
         let selected = description.files.iter().map(|r| r.required).collect();
         let downloads = description.files.iter().map(url_for).collect();
@@ -366,7 +366,7 @@ impl Plan {
         for r in self.files().filter(|r| r.selected) {
             if let Some(target) = r.target() {
                 if classify(target) == Group::Omit {
-                    return Err(format!("Недопустимый файл — {target}").into());
+                    return Err(tr!(packs_invalid_file, [target]).into());
                 }
                 paths.add(target, false, r.size.unwrap_or_default())?;
                 content += usize::from(Kind::parse(target).is_some());
@@ -376,7 +376,7 @@ impl Plan {
             }
         }
         if content > crate::content::MAX_FILES {
-            return Err("Слишком много модов, ресурспаков и шейдеров в одной сборке.".into());
+            return Err(tr!(packs_too_many_mods_resource_packs).into());
         }
         Ok(())
     }
@@ -385,9 +385,9 @@ impl Plan {
             .description
             .files
             .get(index)
-            .ok_or("Неизвестный файл.")?;
+            .ok_or(tr!(packs_unknown_file))?;
         if !enabled && remote.required {
-            return Err("Нельзя исключить обязательный файл.".into());
+            return Err(tr!(packs_cannot_exclude_a_required_file).into());
         }
         let old = std::mem::replace(&mut self.selected[index], enabled);
         if let Err(e) = self.validate_layout() {
@@ -422,7 +422,7 @@ impl Plan {
             .description
             .files
             .get(index)
-            .ok_or("Неизвестный файл.")?;
+            .ok_or(tr!(packs_unknown_file))?;
         let path = std::path::absolute(path)?;
         let meta = path.symlink_metadata()?;
         let size = meta.len();
@@ -431,7 +431,7 @@ impl Plan {
             || !(1..=MAX_FILE).contains(&size)
             || remote.size().is_some_and(|expected| size != expected)
         {
-            return Err(format!("Тип или размер файла не совпадает — {}", remote.label()).into());
+            return Err(tr!(packs_file_type_or_size_mismatch, remote.label()).into());
         }
         let target = match &remote.source {
             Source::Modrinth(m) => m.path.clone(),
@@ -439,9 +439,9 @@ impl Plan {
                 let name = path
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .ok_or("Некорректное имя файла.")?;
+                    .ok_or(tr!(packs_invalid_file_name))?;
                 if c.name.as_deref().is_some_and(|expected| name != expected) {
-                    return Err(format!("Ожидается файл {}", remote.label()).into());
+                    return Err(tr!(packs_expected_file, remote.label()).into());
                 }
                 let zip = archive::open(&path, cancel)?;
                 let kind = if Kind::Mod.accepts(name) {
@@ -451,7 +451,7 @@ impl Plan {
                 } else if crate::content::has_shaders(&zip)? {
                     Kind::ShaderPack
                 } else {
-                    return Err("Выберите мод JAR, ресурспак или набор шейдеров ZIP.".into());
+                    return Err(tr!(packs_select_a_mod_jar_resource).into());
                 };
                 kind.path(name, true)?
             }
@@ -470,7 +470,7 @@ impl Plan {
 fn verify_remote(path: &Path, remote: &Remote, cancel: &Cancel) -> Result<()> {
     for sum in remote.expected() {
         if !matches_file(path, &sum, remote.size(), cancel)? {
-            return Err(format!("Контрольная сумма не совпадает — {}", remote.label()).into());
+            return Err(tr!(packs_checksum_mismatch, remote.label()).into());
         }
     }
     if let Source::CurseForge(file) = &remote.source
@@ -489,7 +489,7 @@ fn verify_remote(path: &Path, remote: &Remote, cancel: &Cancel) -> Result<()> {
             hash.update(&buffer[..n]);
         }
         if format!("{:x}", hash.finalize()) != *md5 {
-            return Err(format!("Контрольная сумма MD5 не совпадает — {}", remote.label()).into());
+            return Err(tr!(packs_md5_checksum_mismatch, remote.label()).into());
         }
     }
     Ok(())

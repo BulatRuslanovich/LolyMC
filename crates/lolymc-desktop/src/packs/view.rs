@@ -5,7 +5,7 @@ use super::{
 use crate::{
     App, Msg,
     installer::size,
-    ui::{LILAC, MUTED, PANEL, action, bold, note},
+    ui::{action, bold, colors, note},
 };
 use iced::{
     Alignment, Element, Fill, border, color,
@@ -20,8 +20,8 @@ fn control(label: &str, cmd: Action, active: bool) -> Element<'_, Msg> {
 }
 fn pages(start: usize, total: usize) -> Element<'static, Msg> {
     let mut row = row![
-        text(format!(
-            "Файлы   {}–{} / {}",
+        text(tr!(
+            packs_files,
             start + 1,
             (start + PAGE).min(total),
             total
@@ -32,31 +32,34 @@ fn pages(start: usize, total: usize) -> Element<'static, Msg> {
     .align_y(Alignment::Center);
     if start > 0 {
         row = row.push(control(
-            "Назад",
+            tr!(content_back),
             Action::Offset(start.saturating_sub(PAGE)),
             false,
         ));
     }
     if start + PAGE < total {
-        row = row.push(control("Далее", Action::Offset(start + PAGE), false));
+        row = row.push(control(
+            tr!(content_next),
+            Action::Offset(start + PAGE),
+            false,
+        ));
     }
     row.into()
 }
 
 impl App {
     pub fn packs_view(&self) -> Element<'_, Msg> {
-        let mut col = column![bold("Импорт и экспорт", 28)].spacing(16);
+        let mut col = column![bold(tr!(packs_import_and_export), 28)].spacing(16);
         if self.packs.busy {
             return col.push(self.task_info()).into();
         }
         if self.job.is_some() {
             return col
-                .push(note("Завершите текущую операцию перед работой с пакетами."))
+                .push(note(tr!(packs_finish_the_current_operation_before)))
                 .into();
         }
-        if !self.packs.message.is_empty() && self.packs.message != "Проверьте состав модпака"
-        {
-            col = col.push(text(&self.packs.message).size(15).color(LILAC));
+        if !self.packs.message.is_empty() && self.packs.message != tr!(packs_review_modpack) {
+            col = col.push(text(&self.packs.message).size(15).color(colors().accent));
         }
         match &self.packs.review {
             Some(Review::Import(plan)) => self.import_view(col, plan),
@@ -65,26 +68,34 @@ impl App {
                 use crate::icons::Glyph;
                 use crate::ui::{Motif, feature, heading, panel};
                 let sources = row![
-                    control("Открыть файл", Action::Browse(Picker::File), true),
-                    control("Выбрать папку", Action::Browse(Picker::Folder), false)
+                    control(tr!(packs_open_file), Action::Browse(Picker::File), true),
+                    control(
+                        tr!(packs_choose_folder),
+                        Action::Browse(Picker::Folder),
+                        false
+                    )
                 ]
                 .spacing(10);
                 let import = column![
-                    bold("Импорт сборки", 21),
-                    note("Перетащите сюда .mrpack, ZIP CurseForge или папку с manifest.json. Перед установкой можно проверить содержимое."),
+                    bold(tr!(packs_import_instance), 21),
+                    note(tr!(packs_drop_a_mrpack_curseforge_zip)),
                     sources
                 ]
                 .spacing(16);
                 let transfer = column![
-                    heading(Glyph::Import, "Из другого лаунчера"),
-                    note("Перенесите одну сборку вместе с мирами из PolyMC или Prism Launcher.")
+                    heading(Glyph::Import, tr!(packs_from_another_launcher)),
+                    note(tr!(packs_transfer_one_instance_with_its))
                 ]
                 .spacing(8)
                 .width(Fill);
                 col = col.push(feature(Motif::Parcel, import)).push(panel(
                     row![
                         transfer,
-                        action("Перенести сборку", Msg::StartTransfer(false), false)
+                        action(
+                            tr!(packs_transfer_instance),
+                            Msg::StartTransfer(false),
+                            false
+                        )
                     ]
                     .spacing(16)
                     .align_y(Alignment::Center),
@@ -93,26 +104,29 @@ impl App {
                     col = col.push(panel(
                         row![
                             column![
-                                heading(Glyph::Packs, "Экспорт в .mrpack"),
+                                heading(Glyph::Packs, tr!(packs_export_as_mrpack)),
                                 text(format!("{}   ·   Minecraft {}", entry.name, entry.version))
-                                    .color(LILAC)
+                                    .color(colors().accent)
                                     .size(15)
                                     .wrapping(text::Wrapping::WordOrGlyph),
-                                note("Выберите локальные моды и ресурсы, которые войдут в архив.")
+                                note(tr!(packs_choose_local_mods_and_resources))
                             ]
                             .spacing(8)
                             .width(Fill),
-                            control("Подготовить экспорт", Action::Export, false)
+                            control(tr!(packs_prepare_export), Action::Export, false)
                         ]
                         .spacing(16)
                         .align_y(Alignment::Center),
                     ));
                 }
-                col = col.push(column![
-                    bold("Импорт из CurseForge", 16),
-                    note("Поиск и автоматическая загрузка недоступны. Откройте локальный пакет и выберите файлы со страниц авторов. Ключ не нужен."),
-                    note("Чтобы продолжить импорт, откройте тот же пакет и укажите папку с уже выбранными файлами.")
-                ].spacing(6));
+                col = col.push(
+                    column![
+                        bold(tr!(packs_import_from_curseforge), 16),
+                        note(tr!(packs_for_local_packs_choose_files)),
+                        note(tr!(packs_to_resume_open_the_same))
+                    ]
+                    .spacing(6),
+                );
                 col.into()
             }
         }
@@ -134,42 +148,88 @@ impl App {
         let missing = files.missing;
         let online = files.online;
         let prefix = if files.unknown_size {
-            "Не менее"
+            tr!(packs_at_least)
         } else {
-            "Размер файлов"
+            tr!(packs_file_size)
         };
-        col=col.push(text(format!("{}{}   ·   Minecraft {}   ·   {loader}",doc.format.label(),release,doc.game)).color(LILAC))
-            .push(text(plan.source().display().to_string()).size(14).color(MUTED))
-            .push(crate::ui::field("Название новой сборки",&self.packs.name)
-                .on_input(|s|Msg::Packs(Action::ChangeName(s))).padding(11))
-            .push(text(format!("{prefix}   {}   ·   выбрано с диска   {}   ·   из сети или кэша   {online}   ·   осталось выбрать   {missing}",size(plan.bytes()), files.local)))
-            .push(text(format!("Новая папка в {}",std::path::Path::new(&self.data.root).join("instances").display())).size(14).color(MUTED))
-            .push(text("Код модов и скриптов может выполняться при запуске игры. Используйте пакеты из надёжных источников.").size(14).color(color!(0xffce98)));
+        col = col
+            .push(
+                text(format!(
+                    "{}{}   ·   Minecraft {}   ·   {loader}",
+                    doc.format.label(),
+                    release,
+                    doc.game
+                ))
+                .color(colors().accent),
+            )
+            .push(
+                text(plan.source().display().to_string())
+                    .size(14)
+                    .color(colors().muted),
+            )
+            .push(
+                crate::ui::field(tr!(packs_new_instance_name), &self.packs.name)
+                    .on_input(|s| Msg::Packs(Action::ChangeName(s)))
+                    .padding(11),
+            )
+            .push(text(tr!(
+                packs_local_online_or_cached_missing,
+                [missing, online, prefix],
+                size(plan.bytes()),
+                files.local
+            )))
+            .push(
+                text(tr!(
+                    packs_new_folder_in,
+                    std::path::Path::new(&self.data.root)
+                        .join("instances")
+                        .display()
+                ))
+                .size(14)
+                .color(colors().muted),
+            )
+            .push(
+                text(tr!(packs_mods_and_scripts_may_run))
+                    .size(14)
+                    .color(color!(0xffce98)),
+            );
         for msg in &doc.notes {
             col = col.push(note(msg));
         }
         if files.unverified > 0 {
-            col = col.push(text(format!(
-                "Без хеша в manifest.json — {}. Сверьте номера проекта и файла на CurseForge. Вычисленный SHA-256 позволит обнаружить последующие изменения.",
-                files.unverified
-            )).size(14).color(color!(0xffce98)));
+            col = col.push(
+                text(tr!(
+                    packs_missing_manifest_json_hashes_compare,
+                    files.unverified
+                ))
+                .size(14)
+                .color(color!(0xffce98)),
+            );
         }
         let mut buttons = row![].spacing(10);
         if !legacy(&doc.game) {
             if plan.files().len() > 0 {
-                col = col.push(row![
-                    control("Найти в папке", Action::Browse(Picker::Files), false),
-                    control("Сохранить список", Action::Checklist, false),
-                ].spacing(10))
-                .push(note("Поиск сверяет имена и контрольные суммы. Если хеша в пакете нет, сначала выберите файл вручную. Сохранённый список позволит восстановить выбор в этой папке."));
+                col = col
+                    .push(
+                        row![
+                            control(
+                                tr!(packs_search_folder),
+                                Action::Browse(Picker::Files),
+                                false
+                            ),
+                            control(tr!(packs_save_list), Action::Checklist, false),
+                        ]
+                        .spacing(10),
+                    )
+                    .push(note(tr!(packs_search_checks_names_and_hashes)));
             }
             if missing == 0 {
-                buttons = buttons.push(control("Создать сборку", Action::Apply, true));
+                buttons = buttons.push(control(tr!(modrinth_create_instance), Action::Apply, true));
             } else if self.packs.filter != Filter::Missing || !self.packs.query.is_empty() {
-                buttons = buttons.push(control("Показать недостающие", Action::Missing, true));
+                buttons = buttons.push(control(tr!(packs_show_missing), Action::Missing, true));
             }
         }
-        col = col.push(buttons.push(control("Закрыть", Action::Reset, false)));
+        col = col.push(buttons.push(control(tr!(packs_close), Action::Reset, false)));
         if plan.files().len() + plan.overrides().len() == 0 {
             return col.into();
         }
@@ -179,7 +239,7 @@ impl App {
         }
         col = col.push(
             row![
-                crate::ui::field("Имя файла, путь или номер проекта", &self.packs.query)
+                crate::ui::field(tr!(packs_file_name_path_or_project), &self.packs.query)
                     .on_input(|query| Msg::Packs(Action::Query(query)))
                     .padding(10)
                     .width(Fill),
@@ -193,15 +253,15 @@ impl App {
         let total = files.rows.len();
         if total == 0 {
             let empty = if self.packs.filter == Filter::Missing && missing == 0 {
-                "Все необходимые файлы выбраны."
+                tr!(packs_all_required_files_selected)
             } else {
-                "Совпадений нет."
+                tr!(packs_no_matches)
             };
             return col
                 .push(
                     row![
                         note(empty).width(Fill),
-                        control("Показать все", Action::ClearSearch, false)
+                        control(tr!(packs_show_all), Action::ClearSearch, false)
                     ]
                     .align_y(Alignment::Center),
                 )
@@ -215,7 +275,7 @@ impl App {
                     col = col.push(
                         row![
                             note(target).width(Fill),
-                            text(format!("Из пакета   ·   {}", size(bytes))).size(14)
+                            text(tr!(packs_from_pack, size(bytes))).size(14)
                         ]
                         .spacing(10),
                     );
@@ -228,13 +288,13 @@ impl App {
             };
             let mut item = column![text(file.remote.label()).size(16)].spacing(8);
             let mode = if !file.selected {
-                "Не будет установлен".to_owned()
+                tr!(packs_will_be_skipped).to_owned()
             } else if let Some(path) = file.manual {
-                format!("С диска   ·   {path}")
+                tr!(packs_local, [path])
             } else if let Some(url) = file.download {
-                format!("Загрузка   ·   {url}")
+                tr!(packs_download, [url])
             } else {
-                "Выберите файл вручную".into()
+                tr!(packs_select_a_file_manually).into()
             };
             let bytes = file
                 .size
@@ -245,32 +305,32 @@ impl App {
                     .color(if file.missing() {
                         color!(0xffce98)
                     } else {
-                        MUTED
+                        colors().muted
                     })
                     .size(14),
             );
             if let Source::CurseForge(cf) = &file.remote.source {
                 let expanded = self.packs.expanded == Some(i);
                 let label = if unverified(&file) {
-                    "Проверьте номер файла у автора"
+                    tr!(packs_check_the_file_id_with)
                 } else if file.manual.is_some() {
-                    "Хеши совпадают с manifest.json"
+                    tr!(packs_hashes_match_manifest_json)
                 } else {
-                    "В пакете указаны контрольные суммы"
+                    tr!(packs_pack_includes_checksums)
                 };
                 let color = if unverified(&file) {
                     color!(0xffce98)
                 } else {
-                    LILAC
+                    colors().accent
                 };
                 let mut verification =
                     row![text(label).size(14).color(color).width(Fill)].align_y(Alignment::Center);
                 if file.manual.is_some() || !unverified(&file) {
                     verification = verification.push(control(
                         if expanded {
-                            "Скрыть хеши"
+                            tr!(packs_hide_hashes)
                         } else {
-                            "Показать хеши"
+                            tr!(packs_show_hashes)
                         },
                         Action::Expand(i),
                         expanded,
@@ -279,39 +339,42 @@ impl App {
                 item = item.push(verification);
                 if expanded {
                     for (name, value) in [
-                        ("SHA-1 из пакета", cf.sha1.as_deref()),
-                        ("MD5 из пакета", cf.md5.as_deref()),
-                        ("SHA-256 с диска", plan.manual_sha256(i)),
+                        (tr!(packs_pack_sha_1), cf.sha1.as_deref()),
+                        (tr!(packs_pack_md5), cf.md5.as_deref()),
+                        (tr!(packs_local_sha_256), plan.manual_sha256(i)),
                     ] {
                         if let Some(hash) = value {
-                            item =
-                                item.push(text(format!("{name}   {hash}")).size(13).color(MUTED));
+                            item = item.push(
+                                text(format!("{name}   {hash}"))
+                                    .size(13)
+                                    .color(colors().muted),
+                            );
                         }
                     }
                 }
             }
             let mut controls = row![].spacing(8).align_y(Alignment::Center);
             if file.remote.required {
-                controls = controls.push(note("Обязательный"));
+                controls = controls.push(note(tr!(packs_required)));
             } else {
                 controls = controls.push(
                     checkbox(file.selected)
-                        .label("Добавить")
+                        .label(tr!(content_add))
                         .on_toggle(move |v| Msg::Packs(Action::Toggle(i, v))),
                 );
             }
             controls = controls.push(space::horizontal());
             if file.manual.is_some() {
-                controls = controls.push(control("Сбросить", Action::ClearManual(i), false));
+                controls = controls.push(control(tr!(packs_reset), Action::ClearManual(i), false));
             }
             if file.remote.project_page().is_some() {
-                controls = controls.push(control("У автора", Action::Author(i), false));
+                controls = controls.push(control(tr!(packs_author_page), Action::Author(i), false));
             }
             if matches!(file.remote.source, Source::CurseForge(_)) {
-                controls = controls.push(control("К файлу", Action::FilePage(i), false));
+                controls = controls.push(control(tr!(packs_file_page), Action::FilePage(i), false));
             }
             controls = controls.push(control(
-                "Выбрать файл",
+                tr!(packs_choose_file),
                 Action::Browse(Picker::Manual(i)),
                 file.missing(),
             ));
@@ -320,7 +383,7 @@ impl App {
                     .width(Fill)
                     .padding(14)
                     .style(|_| iced::widget::container::Style {
-                        background: Some(PANEL.into()),
+                        background: Some(colors().panel.into()),
                         border: border::rounded(12),
                         ..Default::default()
                     }),
@@ -337,30 +400,45 @@ impl App {
             .filter(|item| item.url.is_none())
             .map(|item| item.size)
             .sum();
-        col=col.push(bold(&plan.entry().name,21))
-            .push(note("Версия модпака"))
-            .push(crate::ui::field("Например, 1.0",&self.packs.name).on_input(|s|Msg::Packs(Action::ChangeName(s))).padding(10))
-            .push(note("Для неизменённых загрузок сохраняются ссылки и контрольные суммы. Миры, скриншоты, отключённые файлы и профили не входят в пакет."))
-            .push(checkbox(choice.local).label("Добавить локальные и изменённые моды, ресурспаки и шейдеры")
-                .on_toggle(|v|Msg::Packs(Action::Local(v))))
-            .push(checkbox(choice.settings).label("Добавить настройки модов, наборы данных и скрипты")
-                .on_toggle(|v|Msg::Packs(Action::Settings(v))));
+        col = col
+            .push(bold(&plan.entry().name, 21))
+            .push(note(tr!(packs_modpack_version)))
+            .push(
+                crate::ui::field(tr!(packs_for_example_1_0), &self.packs.name)
+                    .on_input(|s| Msg::Packs(Action::ChangeName(s)))
+                    .padding(10),
+            )
+            .push(note(tr!(packs_original_downloads_keep_their_links)))
+            .push(
+                checkbox(choice.local)
+                    .label(tr!(packs_include_local_and_modified_mods))
+                    .on_toggle(|v| Msg::Packs(Action::Local(v))),
+            )
+            .push(
+                checkbox(choice.settings)
+                    .label(tr!(packs_include_mod_settings_data_packs))
+                    .on_toggle(|v| Msg::Packs(Action::Settings(v))),
+            );
         if choice.settings || choice.local {
-            col=col.push(text("Перед передачей архива проверьте настройки на наличие личных данных и разрешения авторов на распространение файлов.").size(14).color(color!(0xffce98)));
+            col = col.push(
+                text(tr!(packs_check_settings_for_personal_data))
+                    .size(14)
+                    .color(color!(0xffce98)),
+            );
         }
         col = col
             .push(
-                text(format!(
-                    "Выбрано файлов   {}   ·   вложения до сжатия   {}",
+                text(tr!(
+                    packs_selected_files_uncompressed_attachments,
                     included.count(),
                     size(local_size)
                 ))
-                .color(LILAC),
+                .color(colors().accent),
             )
             .push(
                 row![
-                    control("Сохранить .mrpack", Action::Browse(Picker::Save), true),
-                    control("Отмена", Action::Reset, false)
+                    control(tr!(packs_save_mrpack), Action::Browse(Picker::Save), true),
+                    control(tr!(content_cancel), Action::Reset, false)
                 ]
                 .spacing(10),
             );
@@ -370,11 +448,11 @@ impl App {
         }
         for item in plan.files().iter().skip(self.packs.offset).take(PAGE) {
             let label = if !item.included(choice) {
-                "Пропуск"
+                tr!(packs_skip)
             } else if item.url.is_some() {
-                "Ссылка"
+                tr!(packs_link)
             } else {
-                "Вложение"
+                tr!(packs_attachment)
             };
             col = col.push(
                 row![

@@ -5,7 +5,7 @@ use lolymc_core::{
 };
 use lolymc_runtime::{
     Result,
-    storage::{Library, new_id},
+    storage::{Appearance, Library, new_id},
 };
 use std::path::Path;
 
@@ -24,6 +24,9 @@ pub enum Change {
     Jvm(String),
     Advanced,
     Motion(bool),
+    English(bool),
+    Appearance(Appearance),
+    CheckUpdates(bool),
 }
 #[derive(Default, Clone)]
 pub struct Form {
@@ -40,6 +43,9 @@ pub struct Form {
     pub jvm: String,
     pub advanced: bool,
     pub reduced_motion: bool,
+    pub english: bool,
+    pub appearance: Appearance,
+    pub check_updates: bool,
 }
 
 fn options(raw: &str) -> Vec<String> {
@@ -48,7 +54,7 @@ fn options(raw: &str) -> Vec<String> {
 
 fn validate_root(path: &str) -> Result<()> {
     if !Path::new(path).is_absolute() || path.contains(if cfg!(windows) { ';' } else { ':' }) {
-        return Err("Укажите абсолютный путь к папке данных без разделителя classpath".into());
+        return Err(tr!(forms_enter_an_absolute_data_path).into());
     }
     Ok(())
 }
@@ -77,6 +83,9 @@ impl Form {
             Change::Limit(v) => self.limit = v,
             Change::Profile(v) => self.profile = v,
             Change::Jvm(v) => self.jvm = v,
+            Change::English(en) => self.english = en,
+            Change::Appearance(theme) => self.appearance = theme,
+            Change::CheckUpdates(enabled) => self.check_updates = enabled,
             Change::Motion(enabled) => self.reduced_motion = !enabled,
             Change::Advanced => self.advanced = !self.advanced,
         }
@@ -102,14 +111,16 @@ impl Form {
             profile: item.overrides.profile.clone(),
             jvm: item.overrides.jvm.join(" "),
             advanced: true,
-            reduced_motion: false,
-            limit: String::new(),
+            ..Default::default()
         }
     }
     pub fn from_library(data: &Library) -> Self {
         Self {
             profile: data.nick.clone(),
             reduced_motion: data.reduced_motion,
+            english: data.english,
+            appearance: data.appearance,
+            check_updates: data.check_updates,
             root: data.root.clone(),
             java: data.java.clone(),
             memory: data.memory_mib.to_string(),
@@ -123,16 +134,16 @@ impl Form {
             .memory
             .trim()
             .parse::<u32>()
-            .map_err(|_| "Укажите память в МиБ")?;
+            .map_err(|_| tr!(forms_enter_memory_in_mib))?;
         validate_memory(value)?;
         Ok(value)
     }
     pub fn instance(&self, existing: Option<&Entry>) -> Result<Entry> {
         if self.name.trim().is_empty() || self.name.trim().chars().count() > 80 {
-            return Err("Введите название длиной до 80 символов".into());
+            return Err(tr!(forms_enter_a_name_of_up).into());
         }
         if !valid_id(&self.version) {
-            return Err("Укажите версию Minecraft".into());
+            return Err(tr!(forms_enter_a_minecraft_version).into());
         }
         let mut item = existing
             .cloned()
@@ -143,7 +154,7 @@ impl Form {
             if let Some(kind) = self.kind {
                 item.loader = Some(
                     Loader::new(kind, &self.loader_version)
-                        .map_err(|_| format!("Выберите точную версию {kind}"))?,
+                        .map_err(|_| tr!(forms_choose_an_exact_version, [kind]))?,
                 );
             }
             if !self.root.trim().is_empty() {
@@ -178,6 +189,9 @@ impl Form {
         }
         next.root = root.into();
         next.reduced_motion = self.reduced_motion;
+        next.english = self.english;
+        next.appearance = self.appearance;
+        next.check_updates = self.check_updates;
         next.nick = nick.into();
         if first {
             next.profiles.clear()
@@ -194,7 +208,7 @@ impl Form {
             .limit
             .trim()
             .parse()
-            .map_err(|_| "Укажите целое число КиБ/с или 0")?;
+            .map_err(|_| tr!(forms_enter_a_whole_number_in))?;
         next.jvm = options(&self.jvm);
         next.validate()?;
         Ok(next)
@@ -255,4 +269,20 @@ mod loader_tests {
         f.edit(Change::Version("1.20.1".into()));
         assert!(f.instance(None).is_err());
     }
+}
+
+#[test]
+fn appearance_language_and_updates_only_change_after_save() {
+    let root = if cfg!(windows) { "C:/Games" } else { "/games" };
+    let data = Library::new(root.into());
+    let mut form = Form::from_library(&data);
+    form.edit(Change::Appearance(Appearance::Mint));
+    form.edit(Change::English(true));
+    form.edit(Change::CheckUpdates(true));
+    assert!(!data.english && !data.check_updates);
+    assert_eq!(data.appearance, Appearance::Lavender);
+    let next = form.apply_defaults(&data, false).unwrap();
+    let saved = Form::from_library(&next);
+    assert!(saved.english && saved.check_updates);
+    assert_eq!(saved.appearance, Appearance::Mint);
 }

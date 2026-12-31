@@ -1,5 +1,6 @@
 //! Public Modrinth v2 metadata and deterministic client-side compatibility rules.
 //! Provider responses are untrusted. Only the desktop can render provider text.
+pub mod curseforge;
 mod resolve;
 
 use crate::{
@@ -37,7 +38,7 @@ pub struct Target {
 impl Target {
     pub fn from_entry(entry: &Entry) -> Result<Self> {
         if !valid_token(&entry.version) {
-            return Err("Для каталога нужна точная версия Minecraft.".into());
+            return Err(tr!(modrinth_the_catalog_requires_an_exact).into());
         }
         Ok(Self {
             game: entry.version.clone(),
@@ -54,7 +55,7 @@ impl Target {
             Kind::Mod => match self.loader {
                 Some(Loader::Quilt) => Ok(vec!["quilt", "fabric"]),
                 Some(loader) => Ok(vec![loader.id()]),
-                None => Err("Для модов выберите сборку с загрузчиком.".into()),
+                None => Err(tr!(modrinth_choose_an_instance_with_a).into()),
             },
             Kind::ResourcePack => Ok(vec!["minecraft"]),
             // Iris and OptiFine are shader engines, not the instance's mod loader.
@@ -93,13 +94,13 @@ impl Target {
                     .iter()
                     .any(|id| loaders.contains(&id.as_str())))
         {
-            return Err(format!(
-                "Версия {} не подходит для этой сборки.",
+            return Err(tr!(
+                modrinth_version_is_incompatible_with_this,
                 version.version_number
             ));
         }
         if version.dependencies.len() > 256 {
-            return Err("Слишком много зависимостей в одной версии.".into());
+            return Err(tr!(modrinth_too_many_dependencies_in_one).into());
         }
         let mut primaries = version.files.iter().filter(|file| file.primary);
         let file = primaries
@@ -111,7 +112,7 @@ impl Target {
                     None
                 }
             })
-            .ok_or("У версии не указан основной файл.")?;
+            .ok_or(tr!(modrinth_no_main_file_specified_for))?;
         if primaries.next().is_some()
             || !kind.accepts(&file.filename)
             || file.filename.len() > 245
@@ -125,7 +126,7 @@ impl Target {
                 .any(|c| c.is_control() || c.is_whitespace())
             || modrinth_ids(&file.url) != Some((project.id.as_str(), version.id.as_str()))
         {
-            return Err("Недопустимый основной файл или адрес Modrinth.".into());
+            return Err(tr!(modrinth_invalid_modrinth_file_or_url).into());
         }
         let checksum = Checksum::Sha512(file.hashes.sha512.to_ascii_lowercase());
         let artifact = Artifact {
@@ -136,6 +137,7 @@ impl Target {
         };
         artifact.validate()?;
         Ok(Selection {
+            curse: None,
             project: project.id.clone(),
             title: project.title.clone(),
             version: version.id,
@@ -196,12 +198,12 @@ pub struct Project {
 impl Project {
     pub fn kind(&self) -> Result<Kind> {
         if !valid_id(&self.id) || self.client_side == "unsupported" {
-            return Err("Проект недоступен для клиента.".into());
+            return Err(tr!(modrinth_project_unavailable_for_clients).into());
         }
         Kind::ALL
             .into_iter()
             .find(|&k| provider_type(k) == self.project_type)
-            .ok_or_else(|| format!("Этот тип проекта не поддерживается — {}", self.project_type))
+            .ok_or_else(|| tr!(modrinth_unsupported_project_type, self.project_type))
     }
 }
 #[derive(Debug, Clone, Deserialize)]
@@ -248,6 +250,7 @@ enum Relation {
 
 #[derive(Debug, Clone)]
 pub struct Selection {
+    curse: Option<(u64, u64)>,
     pub project: String,
     pub title: String,
     pub version: String,
@@ -264,6 +267,9 @@ impl Selection {
         self.channel == "release"
     }
     pub fn origin(&self) -> Origin {
+        if let Some((project, file)) = self.curse {
+            return Origin::CurseForge { project, file };
+        }
         Origin::Modrinth {
             project: self.project.clone(),
             version: self.version.clone(),

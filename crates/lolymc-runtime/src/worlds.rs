@@ -103,49 +103,51 @@ impl Vault {
 
     fn instance(&self) -> Result<PathBuf> {
         if !self.root.is_absolute() {
-            return Err("Не указан полный путь к папке данных.".into());
+            return Err(tr!(worlds_missing_full_data_folder_path).into());
         }
         instance_dir(&self.root, &self.entry)
     }
 
     fn world(&self, name: &str) -> Result<PathBuf> {
         if !filename(name) {
-            return Err("Некорректное имя папки мира.".into());
+            return Err(tr!(worlds_invalid_world_folder_name).into());
         }
         let world = local_path(&self.instance()?, &format!("saves/{name}"))?;
         if !world.is_dir() {
-            return Err("Папка мира не найдена.".into());
+            return Err(tr!(worlds_world_folder_missing).into());
         }
         Ok(world)
     }
 }
 
 const MOD_JOURNAL: &str = ".lolymc-mods-restore";
-const BUSY_WORLD: &str = "Мир открыт в игре. Выйдите из него и повторите попытку.";
+fn busy_world_message() -> &'static str {
+    tr!(worlds_world_open_in_game_leave)
+}
 
 /// Hold this handle until the entire copy has finished. Do not copy or reopen
 /// session.lock: closing a second descriptor can release a POSIX record lock.
 pub fn lock_world(path: &Path) -> Result<Option<File>> {
     let dir = path.symlink_metadata()?;
     if !dir.is_dir() || is_link(&dir) {
-        return Err("Мир должен находиться в обычной папке.".into());
+        return Err(tr!(worlds_world_must_be_in_a).into());
     }
     let lock = local_path(path, "session.lock")?;
     match lock.symlink_metadata() {
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err.into()),
         Ok(meta) if !meta.is_file() || is_link(&meta) => {
-            return Err("Недопустимый файл session.lock.".into());
+            return Err(tr!(worlds_invalid_session_lock_file).into());
         }
         Ok(_) => {}
     }
     let handle = File::open(lock)?;
-    handle.try_lock_shared().map_err(|_| BUSY_WORLD)?;
+    handle.try_lock_shared().map_err(|_| busy_world_message())?;
     // Java FileChannel uses fcntl. On Linux, flock alone does not conflict
     // with an exclusive POSIX lock held by another process.
     #[cfg(target_os = "linux")]
     rustix::fs::fcntl_lock(&handle, rustix::fs::FlockOperation::NonBlockingLockShared)
-        .map_err(|_| BUSY_WORLD)?;
+        .map_err(|_| busy_world_message())?;
     Ok(Some(handle))
 }
 
@@ -162,7 +164,7 @@ pub(crate) fn rename_new(from: &Path, to: &Path) -> Result<()> {
     #[cfg(not(target_os = "linux"))]
     {
         if to.try_exists()? {
-            return Err(format!("Папка уже существует — {}", to.display()).into());
+            return Err(tr!(worlds_folder_already_exists, to.display()).into());
         }
         fs::rename(from, to)?;
     }
@@ -178,7 +180,7 @@ pub fn recover_locked(instance: &Path) -> Result<()> {
     if !journal.try_exists()? {
         return Ok(());
     }
-    let invalid = "Повреждён журнал восстановления модов. Проверьте папку сборки.";
+    let invalid = tr!(worlds_corrupt_mod_recovery_journal_check);
     let meta = journal.symlink_metadata()?;
     if !meta.is_file() || meta.len() != 32 {
         return Err(invalid.into());
@@ -191,7 +193,7 @@ pub fn recover_locked(instance: &Path) -> Result<()> {
     if !current.try_exists()? {
         let original = local_path(instance, &format!(".lolymc-swap-{id}/previous"))?;
         if !original.is_dir() {
-            return Err("Прервано восстановление модов. Не найдена исходная папка.".into());
+            return Err(tr!(worlds_mod_recovery_interrupted_original_folder).into());
         }
         rename_new(&original, &current)?;
     }

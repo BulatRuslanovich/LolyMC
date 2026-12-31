@@ -27,3 +27,18 @@ The first run downloads metadata. The offline run reuses the cache. Inspect `.ca
 Before the redesign, the Windows debug demo at 1160 × 760 appeared in 1.30 s and 0.35 s on two runs, using about 46 and 45 MiB. Repeat on release builds before drawing conclusions. Linux checks covered X11 with Openbox and frame rendering under Weston.
 
 [Redesign screenshots and release measurements](redesign.md) · [Empty library](empty.png) · [Grid](library.png) · [List](list.png)
+
+## Offline loader checks on 31 December 2026
+
+After the update to `zip` 9.10.1, the Linux CLI launched all four cached profiles in a Cyrillic directory under Xvfb with container networking disabled. Each loaded the synthetic test mod, joined the saved world, stopped the integrated server and closed normally.
+
+| Minecraft | Loader | Loader version |
+|---|---|---|
+| 1.21.1 | Fabric | 0.20.1 |
+| 1.21.1 | Quilt | 0.30.2 |
+| 1.21.1 | NeoForge | 21.1.269 |
+| 1.20.1 | Forge | 47.4.32 |
+
+These trials used reduced assets. The release packages still need full assets, offline play through the desktop controls, native Windows runs and a separate 26.4.1 game check.
+
+The live Modrinth checks covered metadata for mods, resource packs and shaders and a CDN download with a required dependency. The CurseForge tests used a local HTTP server with fixture responses. Verify the approved API key and a permitted download separately before announcing online support.

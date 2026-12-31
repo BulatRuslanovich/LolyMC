@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check both desktop targets against RustSec and dependency policy
+      - name: Check desktop targets against RustSec and dependency policy
         shell: bash
         env:
           DENY_VERSION: 0.22.3

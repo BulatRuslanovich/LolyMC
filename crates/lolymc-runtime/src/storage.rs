@@ -1,3 +1,4 @@
+mod transaction;
 use crate::{
     Result,
     downloads::{is_link, local_path},
@@ -15,6 +16,15 @@ use std::{
 const SCHEMA: u32 = 2;
 const RECORD: &str = "lolymc.instance.toml";
 
+#[derive(Debug, Default, Copy, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Appearance {
+    #[default]
+    Lavender,
+    Mint,
+    Contrast,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Library {
     pub schema: u32,
@@ -24,6 +34,12 @@ pub struct Library {
     pub compact: bool,
     #[serde(default)]
     pub reduced_motion: bool,
+    #[serde(default)]
+    pub english: bool,
+    #[serde(default)]
+    pub appearance: Appearance,
+    #[serde(default)]
+    pub check_updates: bool,
     #[serde(default)]
     pub limit_kib: u32,
     pub selected: Option<String>,
@@ -56,6 +72,9 @@ impl Library {
             nick: "Steve".into(),
             compact: false,
             reduced_motion: false,
+            english: false,
+            appearance: Appearance::default(),
+            check_updates: false,
             limit_kib: 0,
             selected: None,
             instances: Vec::new(),
@@ -189,6 +208,7 @@ pub struct Store {
     path: PathBuf,
     default_root: PathBuf,
     _lock: File,
+    snapshot: std::sync::Mutex<Option<String>>,
 }
 impl Store {
     pub fn config_dir(&self) -> &Path {
@@ -213,14 +233,17 @@ impl Store {
         fs::create_dir_all(dir)?;
         let lock = exclusive(&dir.join("library.lock"))?;
         let path = dir.join("lolymc.toml");
-        let store = Self {
+        let mut store = Self {
+            snapshot: Default::default(),
             path,
             default_root: default_root.to_owned(),
             _lock: lock,
         };
         let library = match fs::read_to_string(&store.path) {
             Ok(raw) => {
-                let mut library: Library = toml::from_str(&raw)?;
+                *store.snapshot.get_mut().unwrap() = Some(transaction::digest(&raw));
+                let mut library: Library = toml::from_str(&raw)
+                    .map_err(|e| tr!(library_unreadable, [e], store.path.display()))?;
                 let legacy = library.schema == 1;
                 library.migrate(default_root)?;
                 if legacy {
@@ -234,19 +257,20 @@ impl Store {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(e.into()),
         };
+        store.recover_edit()?;
         Ok((store, library))
     }
     pub fn initial(&self) -> Result<Library> {
         Ok(Library::new(path_string(&self.default_root)?))
     }
-    pub fn save(&self, state: &Library) -> Result<()> {
+    fn encode(&self, state: &Library) -> Result<String> {
         state.validate()?;
         let mut persisted = state.clone();
         // An empty root follows the executable in portable mode and the OS data directory otherwise.
         if Path::new(&persisted.root) == self.default_root {
             persisted.root.clear();
         }
-        atomic_write(&self.path, toml::to_string_pretty(&persisted)?.as_bytes())
+        Ok(toml::to_string_pretty(&persisted)?)
     }
 }
 
@@ -283,11 +307,14 @@ pub fn write_record(root: &Path, entry: &Entry) -> Result<()> {
             return Err("conflicting instance metadata".into());
         }
     }
+    atomic_write(&path, encode_record(entry)?.as_bytes())
+}
+fn encode_record(entry: &Entry) -> Result<String> {
     let record = Record {
         schema: 1,
         entry: portable_entry(entry),
     };
-    atomic_write(&path, toml::to_string_pretty(&record)?.as_bytes())
+    Ok(toml::to_string_pretty(&record)?)
 }
 fn read_record(dir: &Path) -> Result<Entry> {
     let path = local_path(dir, RECORD)?;

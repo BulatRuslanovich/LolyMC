@@ -1,7 +1,7 @@
 //! Native focus and pointer handling shared by navigation, cards and actions.
 use crate::{
     Msg,
-    ui::{BASE, INK, LILAC, MEDIUM, MUTED, PANEL},
+    ui::{INK, MEDIUM, colors},
 };
 use iced::{
     Color, Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector,
@@ -42,18 +42,20 @@ pub enum Style {
 
 impl Style {
     fn colors(self) -> (Color, Color, Color) {
-        let line = crate::ui::OUTLINE;
+        let line = colors().outline;
         match self {
-            Self::Action(true) => (LILAC, BASE, LILAC),
-            Self::Action(false) => (PANEL, INK, line),
-            Self::Nav(true) => (color!(0x302744), color!(0xe1d1ff), Color::TRANSPARENT),
-            Self::Nav(false) => (color!(0x15151d), MUTED, Color::TRANSPARENT),
-            Self::Card(true) | Self::Switch(true) => (color!(0x2a233c), LILAC, LILAC),
-            Self::Card(false) => (PANEL, INK, line),
-            Self::Switch(false) => (PANEL, MUTED, line),
-            Self::Plain => (BASE, INK, Color::TRANSPARENT),
-            Self::Selected => (color!(0x2a233c), INK, Color::TRANSPARENT),
-            Self::Link => (BASE, LILAC, Color::TRANSPARENT),
+            Self::Action(true) => (colors().accent, colors().base, colors().accent),
+            Self::Action(false) => (colors().panel, INK, line),
+            Self::Nav(true) => (colors().active, colors().accent, Color::TRANSPARENT),
+            Self::Nav(false) => (colors().rail, colors().muted, Color::TRANSPARENT),
+            Self::Card(true) | Self::Switch(true) => {
+                (colors().active, colors().accent, colors().accent)
+            }
+            Self::Card(false) => (colors().panel, INK, line),
+            Self::Switch(false) => (colors().panel, colors().muted, line),
+            Self::Plain => (colors().base, INK, Color::TRANSPARENT),
+            Self::Selected => (colors().active, INK, Color::TRANSPARENT),
+            Self::Link => (colors().base, colors().accent, Color::TRANSPARENT),
             Self::Danger => (color!(0x2b1d25), color!(0xffb5ba), color!(0xa05e6d)),
         }
     }
@@ -323,7 +325,7 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
         let (_, mut ink, mut line) = self.style.colors();
         let mut bg = s.color(Instant::now());
         if self.msg.is_none() && !matches!(self.style, Style::Nav(_)) {
-            bg = PANEL;
+            bg = colors().panel;
             ink = color!(0xa19cac);
             line = color!(0x444051);
         }
@@ -335,7 +337,7 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
         if s.focused {
             line = color!(0xf7de99);
         } else if s.hovered.is_some() && self.msg.is_some() {
-            line = LILAC;
+            line = colors().accent;
         }
         r.fill_quad(
             renderer::Quad {
@@ -396,7 +398,8 @@ impl Widget<Msg, Theme, Renderer> for Control<'_> {
         .padding([8, 12])
         .max_width(480)
         .style(|_| {
-            container::background(color!(0x302d40)).border(border::rounded(8).width(1).color(LILAC))
+            container::background(color!(0x302d40))
+                .border(border::rounded(8).width(1).color(colors().accent))
         })
         .into();
         Some(overlay::Element::new(Box::new(Hint {
@@ -516,7 +519,7 @@ impl Widget<Msg, Theme, Renderer> for PanelFade {
                 },
                 Color {
                     a: 0.36 * remaining,
-                    ..BASE
+                    ..colors().base
                 },
             );
         }
@@ -552,20 +555,24 @@ mod tests {
             let (x, y) = (luminance(a), luminance(b));
             x.max(y) / x.min(y)
         };
-        for style in [
-            Style::Action(true),
-            Style::Action(false),
-            Style::Card(true),
-            Style::Card(false),
-            Style::Switch(true),
-            Style::Switch(false),
-            Style::Danger,
-        ] {
-            let (bg, ink, edge) = style.colors();
-            assert!(contrast(ink, bg) >= 4.5);
-            assert!(contrast(edge, BASE) >= 3.);
-            assert!(contrast(edge, PANEL) >= 3.);
-            assert!(contrast(color!(0xf7de99), PANEL) >= 3.);
+        use lolymc_runtime::storage::Appearance;
+        for theme in [Appearance::Mint, Appearance::Contrast, Appearance::Lavender] {
+            crate::ui::palette::activate(theme);
+            for style in [
+                Style::Action(true),
+                Style::Action(false),
+                Style::Card(true),
+                Style::Card(false),
+                Style::Switch(true),
+                Style::Switch(false),
+                Style::Danger,
+            ] {
+                let (bg, ink, edge) = style.colors();
+                assert!(contrast(ink, bg) >= 4.5);
+                assert!(contrast(edge, colors().base) >= 3.);
+                assert!(contrast(edge, colors().panel) >= 3.);
+                assert!(contrast(color!(0xf7de99), colors().panel) >= 3.);
+            }
         }
     }
 }

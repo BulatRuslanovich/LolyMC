@@ -31,12 +31,9 @@ pub const SEMIBOLD: Font = Font {
     weight: font::Weight::Semibold,
     ..REGULAR
 };
+pub mod palette;
+pub use palette::colors;
 pub const INK: Color = color!(0xf6f5fc);
-pub const MUTED: Color = color!(0xb7b6c8);
-pub const LILAC: Color = color!(0xc6aaff);
-pub const OUTLINE: Color = color!(0x747288);
-pub const PANEL: Color = color!(0x20202b);
-pub const BASE: Color = color!(0x0f0f15);
 const GREEN: Color = color!(0x83e4bb);
 pub const WARN: Color = color!(0xffbd9c);
 
@@ -50,7 +47,7 @@ pub fn bold(s: &str, n: u32) -> iced::widget::Text<'_> {
 pub fn note(s: &str) -> iced::widget::Text<'_> {
     text(s)
         .size(14)
-        .color(MUTED)
+        .color(colors().muted)
         .wrapping(text::Wrapping::WordOrGlyph)
 }
 pub use crate::label::line;
@@ -129,7 +126,7 @@ pub fn skeleton<'a>(rows: usize) -> Element<'a, Msg> {
             )
             .padding(16)
             .width(Fill)
-            .style(|_| container::background(PANEL).border(border::rounded(12))),
+            .style(|_| container::background(colors().panel).border(border::rounded(12))),
         );
     }
     group.into()
@@ -165,7 +162,12 @@ impl App {
                         | Page::Content
                         | Page::Diagnostics
                 );
-        let busy = page == Page::Activity && self.job.is_some();
+        let busy = (page == Page::Activity && self.job.is_some())
+            || (page == Page::Settings
+                && matches!(
+                    self.updates,
+                    crate::updates::State::Done(Ok(lolymc_core::releases::Update::Available(_)))
+                ));
         let symbol = icon.draw(
             if active || busy {
                 Tint::Accent
@@ -175,9 +177,9 @@ impl App {
             20,
         );
         let count = || {
-            container(text("1").size(13).font(SEMIBOLD).color(BASE))
+            container(text("1").size(13).font(SEMIBOLD).color(colors().base))
                 .center(18)
-                .style(|_| container::background(LILAC).border(border::rounded(8)))
+                .style(|_| container::background(colors().accent).border(border::rounded(8)))
         };
         let face: Element<'_, Msg> = if rail {
             let mut item = stack![container(symbol).center(48)];
@@ -218,16 +220,16 @@ impl App {
             return container(
                 column![
                     icons::mark(52),
-                    bold("Не удалось открыть библиотеку", 28),
+                    bold(tr!(ui_could_not_open_library), 28),
                     text(&self.storage_error).color(WARN),
-                    note("Закройте другой экземпляр LolyMC и проверьте доступ к папке данных.")
+                    note(tr!(ui_close_other_lolymc_windows_and))
                 ]
                 .spacing(16),
             )
             .padding(40)
             .width(Fill)
             .height(Fill)
-            .style(|_| container::background(BASE))
+            .style(|_| container::background(colors().base))
             .into();
         }
         let layout = self.layout();
@@ -245,7 +247,7 @@ impl App {
                     .center_x(Fill),
             ))
             .height(Fill)
-            .style(|_| container::background(BASE))
+            .style(|_| container::background(colors().base))
             .into();
         }
         let rail = layout.rail;
@@ -259,21 +261,21 @@ impl App {
         .spacing(4);
         side = side
             .push(self.nav(
-                "Библиотека",
+                tr!(ui_library),
                 Glyph::Library,
                 Page::Library,
                 Msg::Go(Page::Library),
                 true,
             ))
             .push(self.nav(
-                "Каталог",
+                tr!(content_catalog),
                 Glyph::Catalog,
                 Page::Modrinth,
                 Msg::Go(Page::Modrinth),
                 false,
             ))
             .push(self.nav(
-                "Пакеты",
+                tr!(ui_packs),
                 Glyph::Packs,
                 Page::Packs,
                 Msg::Go(Page::Packs),
@@ -281,7 +283,7 @@ impl App {
             ))
             .push(container(iced::widget::rule::horizontal(1)).padding(12))
             .push(self.nav(
-                "Перенос",
+                tr!(ui_transfer),
                 Glyph::Import,
                 Page::Transfer,
                 if self.transfer.active() {
@@ -292,7 +294,7 @@ impl App {
                 false,
             ))
             .push(self.nav(
-                "Активность",
+                tr!(content_activity),
                 Glyph::Activity,
                 Page::Activity,
                 Msg::Go(Page::Activity),
@@ -300,14 +302,14 @@ impl App {
             ))
             .push(space::vertical())
             .push(self.nav(
-                "Корзина",
+                tr!(relocate_trash),
                 Glyph::Trash,
                 Page::Relocate,
                 Msg::StartRelocate(true),
                 false,
             ))
             .push(self.nav(
-                "Настройки",
+                tr!(ui_settings),
                 Glyph::Settings,
                 Page::Settings,
                 Msg::Go(Page::Settings),
@@ -316,7 +318,7 @@ impl App {
         if !rail {
             side = side.push(
                 container(note(if self.demo {
-                    "Демонстрация"
+                    tr!(ui_demo)
                 } else {
                     env!("CARGO_PKG_VERSION")
                 }))
@@ -327,7 +329,7 @@ impl App {
             .padding([24, if rail { 8 } else { 12 }])
             .width(layout.sidebar)
             .height(Fill)
-            .style(|_| container::background(color!(0x15151d)));
+            .style(|_| container::background(colors().rail));
         let content = match self.page {
             Page::Library => self.library(),
             Page::Create | Page::Edit | Page::Settings | Page::Welcome => self.editor(),
@@ -361,7 +363,7 @@ impl App {
         container(row![sidebar, area])
             .width(Fill)
             .height(Fill)
-            .style(|_| container::background(BASE))
+            .style(|_| container::background(colors().base))
             .into()
     }
     pub fn task_info(&self) -> Element<'_, Msg> {
@@ -370,7 +372,7 @@ impl App {
                 text(&self.status).width(Fill),
                 note(&self.installer.speed),
                 self.can_cancel()
-                    .then(|| action("Отменить", Msg::Cancel, false))
+                    .then(|| action(tr!(relocate_cancel), Msg::Cancel, false))
             ]
             .spacing(12)
             .align_y(Alignment::Center)
@@ -380,16 +382,16 @@ impl App {
             info = info.push(iced::widget::progress_bar(0.0..=1., value).girth(6));
         }
         if !self.installer.transfer.is_empty() {
-            info = info.push(line(&self.installer.transfer, 14, REGULAR, MUTED));
+            info = info.push(line(&self.installer.transfer, 14, REGULAR, colors().muted));
         }
         info.into()
     }
     fn activity(&self) -> Element<'_, Msg> {
         let mut top = column![
             row![
-                bold("Активность", 28),
+                bold(tr!(content_activity), 28),
                 space::horizontal(),
-                action("К библиотеке", Msg::Go(Page::Library), false)
+                action(tr!(content_library), Msg::Go(Page::Library), false)
             ]
             .align_y(Alignment::Center)
         ]
@@ -407,8 +409,8 @@ impl App {
         } else if self.status.is_empty() {
             top = top.push(empty(
                 Motif::Moon,
-                "Сейчас нет активных задач",
-                "Здесь можно следить за загрузкой файлов и читать журнал запущенной игры.",
+                tr!(ui_no_active_tasks),
+                tr!(ui_track_downloads_and_read_logs),
             ));
         } else {
             top = top.push(text(&self.status));
@@ -417,84 +419,79 @@ impl App {
             let count = plan.files().len();
             let vm = match &plan.existing_java {
                 Some(path) => format!("Java {}    ·    {}", plan.java_major, path.display()),
-                None => format!(
-                    "Установить Eclipse Temurin {} x64 из Adoptium в папку данных",
-                    plan.java_major
-                ),
+                None => tr!(ui_install_eclipse_temurin_x64_from, plan.java_major),
             };
             top = top
                 .push(bold("Minecraft Java Edition", 21))
-                .push(text(format!(
-                    "{}    ·    Minecraft {}    ·    {} файлов    ·    {}",
+                .push(text(tr!(
+                    ui_minecraft_files,
                     loader_label(plan.loader()),
                     plan.id(),
                     count,
                     size(plan.bytes())
                 )))
-                .push(text(vm).color(MUTED))
+                .push(text(vm).color(colors().muted))
                 .push(
                     text(plan.root().display().to_string())
                         .size(14)
-                        .color(MUTED),
+                        .color(colors().muted),
                 );
             let tools = plan.processors();
             if !tools.is_empty() {
                 top = top
-                    .push(
-                        text("После подтверждения запустятся инструменты загрузчика на Java.")
-                            .color(color!(0xffce98)),
-                    )
-                    .push(text(tools.join("   →   ")).size(14).color(MUTED));
+                    .push(text(tr!(ui_java_loader_tools_will_run)).color(color!(0xffce98)))
+                    .push(text(tools.join("   →   ")).size(14).color(colors().muted));
             }
             if self.same_target() {
                 top = top.push(
                     row![
                         action(
                             if count > 0 {
-                                "Скачать и установить"
+                                tr!(ui_download_and_install)
                             } else if !tools.is_empty() {
-                                "Установить загрузчик"
+                                tr!(ui_install_loader)
                             } else if plan.needs_java() {
-                                "Установить Java"
+                                tr!(ui_install_java)
                             } else {
-                                "Завершить проверку"
+                                tr!(ui_finish_check)
                             },
                             Msg::Install(Action::Apply),
                             true
                         ),
-                        action("Отмена", Msg::Install(Action::Dismiss), false)
+                        action(tr!(content_cancel), Msg::Install(Action::Dismiss), false)
                     ]
                     .spacing(10),
                 )
             } else {
                 top = top
-                    .push(note(
-                        "Сборка или параметры изменились. Подготовьте установку заново.",
-                    ))
-                    .push(action("К сборке", Msg::Install(Action::Dismiss), false));
+                    .push(note(tr!(ui_instance_or_settings_changed_prepare)))
+                    .push(action(
+                        tr!(content_instance),
+                        Msg::Install(Action::Dismiss),
+                        false,
+                    ));
             }
             if count > 0 {
                 const PAGE: usize = 25;
                 let from = self.installer.offset.min(count - 1);
                 let to = (from + PAGE).min(count);
-                let mut controls = row![text(format!(
-                    "Недостающие или повреждённые файлы   {}–{} / {}",
-                    from + 1,
-                    to,
-                    count
-                ))]
-                .align_y(Alignment::Center)
-                .spacing(8);
+                let mut controls =
+                    row![text(tr!(ui_missing_or_damaged_files, from + 1, to, count))]
+                        .align_y(Alignment::Center)
+                        .spacing(8);
                 if from > 0 {
                     controls = controls.push(action(
-                        "Назад",
+                        tr!(content_back),
                         Msg::Install(Action::Files(from.saturating_sub(PAGE))),
                         false,
                     ))
                 }
                 if to < count {
-                    controls =
-                        controls.push(action("Далее", Msg::Install(Action::Files(to)), false))
+                    controls = controls.push(action(
+                        tr!(content_next),
+                        Msg::Install(Action::Files(to)),
+                        false,
+                    ))
                 }
                 top = top.push(controls);
                 for file in &plan.files()[from..to] {
@@ -504,20 +501,20 @@ impl App {
                     );
                 }
             } else {
-                top = top.push(note("Все необходимые файлы уже на диске."));
+                top = top.push(note(tr!(ui_all_required_files_are_on)));
             }
         } else if self.job.is_none() && self.installer.target.is_some() {
             if self.same_target() {
                 let mut controls =
-                    row![action("К сборке", Msg::Go(Page::Details), false)].spacing(10);
+                    row![action(tr!(content_instance), Msg::Go(Page::Details), false)].spacing(10);
                 if self
                     .current()
                     .is_some_and(|it| matches!(self.primary(it), Primary::Play | Primary::Retry))
                 {
-                    controls = controls.push(action("Играть", Msg::Play, true))
+                    controls = controls.push(action(tr!(ui_play), Msg::Play, true))
                 } else {
                     controls = controls.push(action(
-                        "Проверить файлы",
+                        tr!(ui_verify_files),
                         Msg::Install(Action::Prepare),
                         false,
                     ))
@@ -529,26 +526,30 @@ impl App {
                     .as_ref()
                     .is_some_and(|t| t.id == it.id)
             }) {
-                top = top.push(action("Открыть сборку", Msg::Select(index), false))
+                top = top.push(action(
+                    tr!(relocate_open_instance),
+                    Msg::Select(index),
+                    false,
+                ))
             }
         }
         if self.transfer.active() {
             top = top.push(action(
-                "Вернуться к переносу",
+                tr!(ui_resume_transfer),
                 Msg::Go(Page::Transfer),
                 false,
             ));
         }
         if self.job.is_none() && self.pending_modrinth_review() {
             top = top.push(action(
-                "Проверить файлы Modrinth",
+                tr!(ui_review_catalog_files),
                 Msg::Modrinth(crate::modrinth::Action::Resume),
                 true,
             ));
         }
         if self.same_target() && self.installer.preview.is_none() {
             top = top.push(action(
-                "Журнал и диагностика",
+                tr!(diagnostics_logs_and_diagnostics),
                 Msg::Go(Page::Diagnostics),
                 false,
             ));
@@ -556,14 +557,19 @@ impl App {
         if !self.logs.is_empty() {
             let mut lines = column![].spacing(4);
             for line in self.logs.iter().rev().take(100) {
-                lines = lines.push(text(line).font(Font::MONOSPACE).size(13).color(MUTED));
+                lines = lines.push(
+                    text(line)
+                        .font(Font::MONOSPACE)
+                        .size(13)
+                        .color(colors().muted),
+                );
             }
             top = top
                 .push(bold(
                     if self.logs.len() > 100 {
-                        "Журнал запуска · последние 100 строк"
+                        tr!(ui_launch_log_last_100_lines)
                     } else {
-                        "Журнал запуска"
+                        tr!(ui_launch_log)
                     },
                     18,
                 ))
@@ -573,7 +579,7 @@ impl App {
     }
     fn header(&self, populated: bool) -> Element<'_, Msg> {
         let profile = Control::new(
-            "Профили",
+            tr!(ui_profiles),
             container(
                 row![
                     self.avatar(&self.data.nick, 32),
@@ -591,18 +597,18 @@ impl App {
         .id("profile")
         .tip();
         row![
-            bold("Библиотека", 28),
-            (self.library.scanning && self.loading.visible).then(|| note("Проверка…")),
+            bold(tr!(ui_library), 28),
+            (self.library.scanning && self.loading.visible).then(|| note(tr!(ui_checking))),
             space::horizontal(),
             (populated && !self.demo).then(|| icon_button(
                 Glyph::Import,
-                "Импорт",
+                tr!(ui_import),
                 Msg::Go(Page::Packs),
                 Style::Plain
             )),
             populated.then(|| icon_button(
                 Glyph::Plus,
-                "Новая сборка",
+                tr!(transfer_new_instance),
                 Msg::Go(Page::Create),
                 Style::Action(false)
             )
@@ -629,14 +635,44 @@ impl App {
             24
         });
         let Some(item) = self.current() else {
-            return page.push(artwork::cover(0,None,if layout.short{176}else{232}))
-                .push(column![bold("Создайте первую сборку",24),note("Выберите версию Minecraft и загрузчик. Перед установкой вы увидите размер загрузки.")].spacing(8))
-                .push(row![
-                    icon_button(Glyph::Plus,"Создать сборку",Msg::Go(Page::Create),Style::Action(true)).id("new-instance"),
-                    icon_button(Glyph::Packs,"Импорт пакета",Msg::Go(Page::Packs),Style::Link),
-                    action("Найти на диске",Msg::Rescan,false),
-                    action("Из другого лаунчера",Msg::StartTransfer(false),false)
-                ].spacing(8)).into();
+            return page
+                .push(artwork::cover(
+                    0,
+                    None,
+                    if layout.short { 176 } else { 232 },
+                ))
+                .push(
+                    column![
+                        bold(tr!(ui_create_your_first_instance), 24),
+                        note(tr!(ui_choose_a_minecraft_version_and))
+                    ]
+                    .spacing(8),
+                )
+                .push(
+                    row![
+                        icon_button(
+                            Glyph::Plus,
+                            tr!(modrinth_create_instance),
+                            Msg::Go(Page::Create),
+                            Style::Action(true)
+                        )
+                        .id("new-instance"),
+                        icon_button(
+                            Glyph::Packs,
+                            tr!(ui_import_pack),
+                            Msg::Go(Page::Packs),
+                            Style::Link
+                        ),
+                        action(tr!(ui_scan_disk), Msg::Rescan, false),
+                        action(
+                            tr!(packs_from_another_launcher),
+                            Msg::StartTransfer(false),
+                            false
+                        )
+                    ]
+                    .spacing(8),
+                )
+                .into();
         };
         if self.data.instances.len() == 1 {
             return page.push(self.featured(item)).push(self.shortcuts()).into();
@@ -644,14 +680,14 @@ impl App {
         let index = self.selected();
         let selected = column![
             text(if self.library.contains(index) {
-                "Выбрано"
+                tr!(ui_selected)
             } else {
-                "Выбрано • вне результатов"
+                tr!(ui_selected_outside_results)
             })
             .size(14)
-            .color(LILAC),
+            .color(colors().accent),
             line(&item.name, 20, SEMIBOLD, INK),
-            line(self.meta(item), 14, REGULAR, MUTED)
+            line(self.meta(item), 14, REGULAR, colors().muted)
         ]
         .spacing(4)
         .width(Fill);
@@ -672,13 +708,13 @@ impl App {
             current = current.push(status);
         }
         page = page.push(container(current).padding([8, 12]).width(Fill).style(|_| {
-            container::background(color!(0x2a233c))
+            container::background(colors().active)
                 .border(border::rounded(12).width(1).color(color!(0x8c74ba)))
         }));
         let search = container(
             row![
                 Glyph::Search.draw(Tint::Muted, 20),
-                text_input("Поиск по сборкам", &self.query)
+                text_input(tr!(ui_search_instances), &self.query)
                     .size(15)
                     .id("library-search")
                     .on_input(Msg::Search)
@@ -688,18 +724,18 @@ impl App {
                         background: Color::TRANSPARENT.into(),
                         border: border::rounded(4).width(1).color(
                             if matches!(s, text_input::Status::Focused { .. }) {
-                                LILAC
+                                colors().accent
                             } else {
                                 Color::TRANSPARENT
                             }
                         ),
-                        placeholder: MUTED,
+                        placeholder: colors().muted,
                         value: INK,
                         ..text_input::default(theme, s)
                     }),
                 (!self.query.is_empty()).then(|| square(
                     Glyph::Close,
-                    "Очистить поиск",
+                    tr!(ui_clear_search),
                     Msg::Search(String::new()),
                     false
                 ))
@@ -711,7 +747,10 @@ impl App {
         .center_y(40)
         .width(420)
         .max_width(420)
-        .style(|_| container::background(PANEL).border(border::rounded(8).width(1).color(OUTLINE)));
+        .style(|_| {
+            container::background(colors().panel)
+                .border(border::rounded(8).width(1).color(colors().outline))
+        });
         let (found, total) = self.visible_entries();
         let start = self.offset.min(total.saturating_sub(1)) / PAGE_SIZE * PAGE_SIZE;
         let toolbar = row![
@@ -719,28 +758,38 @@ impl App {
             space::horizontal(),
             icon_button(
                 Glyph::Star,
-                "Избранное",
+                tr!(ui_favorites),
                 Msg::FilterFavorites,
                 Style::Switch(self.favorites)
             ),
-            square(Glyph::Grid, "Сетка", Msg::Layout(false), !self.data.compact),
-            square(Glyph::List, "Список", Msg::Layout(true), self.data.compact),
-            square(Glyph::Refresh, "Найти на диске · F5", Msg::Rescan, false)
+            square(
+                Glyph::Grid,
+                tr!(ui_grid),
+                Msg::Layout(false),
+                !self.data.compact
+            ),
+            square(
+                Glyph::List,
+                tr!(ui_list),
+                Msg::Layout(true),
+                self.data.compact
+            ),
+            square(Glyph::Refresh, tr!(ui_scan_disk_f5), Msg::Rescan, false)
         ]
         .spacing(8)
         .align_y(Alignment::Center);
         let heading = row![
             bold(
                 if self.favorites {
-                    "Избранное"
+                    tr!(ui_favorites)
                 } else if self.query.is_empty() {
-                    "Мои сборки"
+                    tr!(ui_my_instances)
                 } else {
-                    "Результаты"
+                    tr!(ui_results)
                 },
                 20
             ),
-            text(total.to_string()).size(16).color(MUTED),
+            text(total.to_string()).size(16).color(colors().muted),
             space::horizontal(),
             (total > PAGE_SIZE).then(|| text(format!(
                 "{}–{} / {}",
@@ -749,10 +798,14 @@ impl App {
                 total
             ))
             .size(14)
-            .color(MUTED)),
-            (start > 0).then(|| action("Назад", Msg::LibraryPage(start - PAGE_SIZE), false)),
+            .color(colors().muted)),
+            (start > 0).then(|| action(
+                tr!(content_back),
+                Msg::LibraryPage(start - PAGE_SIZE),
+                false
+            )),
             (start + found.len() < total).then(|| action(
-                "Далее",
+                tr!(content_next),
                 Msg::LibraryPage(start + PAGE_SIZE),
                 false
             ))
@@ -764,8 +817,8 @@ impl App {
             return page
                 .push(
                     row![
-                        note("Здесь нет подходящих сборок."),
-                        action("Сбросить фильтры", Msg::ResetFilter, false)
+                        note(tr!(ui_no_matching_instances)),
+                        action(tr!(content_reset_filters), Msg::ResetFilter, false)
                     ]
                     .align_y(Alignment::Center)
                     .spacing(16),
@@ -815,7 +868,7 @@ impl App {
                 container(self.cover(idx, 44)).width(88),
                 title,
                 star,
-                text(meta).size(14).color(MUTED),
+                text(meta).size(14).color(colors().muted),
                 check,
                 Glyph::Arrow.draw(Tint::Muted, 16)
             ]
@@ -832,7 +885,7 @@ impl App {
                         row![title, star, check]
                             .spacing(4)
                             .align_y(Alignment::Center),
-                        line(meta, 14, REGULAR, MUTED)
+                        line(meta, 14, REGULAR, colors().muted)
                     ]
                     .spacing(4)
                 )
@@ -861,7 +914,7 @@ impl App {
     fn meta(&self, it: &Entry) -> String {
         let settings = it.settings(&self.data.defaults());
         let java = if settings.java == "auto" {
-            "авто"
+            tr!(ui_auto_alt)
         } else {
             &settings.java
         };
@@ -889,16 +942,16 @@ impl App {
         let main = match primary {
             Demo => icon_button(
                 Glyph::Arrow,
-                "Открыть сборку",
+                tr!(relocate_open_instance),
                 Msg::Go(Page::Details),
                 Style::Action(true),
             ),
             Play | Retry => icon_button(
                 Glyph::Play,
                 if primary == Retry {
-                    "Повторить"
+                    tr!(ui_retry)
                 } else {
-                    "Играть"
+                    tr!(ui_play)
                 },
                 Msg::Play,
                 Style::Action(true),
@@ -906,46 +959,54 @@ impl App {
             Install | Repair => icon_button(
                 Glyph::Activity,
                 if primary == Repair {
-                    "Проверить заново"
+                    tr!(ui_check_again)
                 } else {
-                    "Установить"
+                    tr!(ui_install)
                 },
                 Msg::Install(Action::Prepare),
                 Style::Action(true),
             ),
             Review => icon_button(
                 Glyph::Activity,
-                "Проверить установку",
+                tr!(ui_check_installation),
                 Msg::Go(Page::Activity),
                 Style::Action(true),
             ),
             Installing => disabled(match self.installer.job {
-                Job::Install => "Установка…",
-                Job::Prepare => "Проверка…",
-                _ => "В процессе",
+                Job::Install => tr!(ui_installing),
+                Job::Prepare => tr!(ui_checking),
+                _ => tr!(ui_in_progress),
             }),
-            Starting => disabled("Запуск…"),
-            Running => disabled("Игра запущена"),
-            Locked => disabled("Занято"),
+            Starting => disabled(tr!(ui_starting)),
+            Running => disabled(tr!(installer_game_running)),
+            Locked => disabled(tr!(ui_busy)),
         };
         let mut buttons = row![main.id("primary")]
             .spacing(12)
             .align_y(Alignment::Center);
         if matches!(primary, Starting | Running) {
-            buttons = buttons.push(action("Журнал", Msg::Go(Page::Activity), false));
+            buttons = buttons.push(action(tr!(ui_log), Msg::Go(Page::Activity), false));
         } else if matches!(primary, Retry | Repair) {
-            buttons = buttons.push(action("Диагностика", Msg::Go(Page::Diagnostics), false));
+            buttons = buttons.push(action(
+                tr!(ui_diagnostics),
+                Msg::Go(Page::Diagnostics),
+                false,
+            ));
         } else if primary == Locked {
-            buttons = buttons.push(action("К задаче", Msg::Go(Page::Activity), false));
+            buttons = buttons.push(action(tr!(ui_view_task), Msg::Go(Page::Activity), false));
         } else if primary == Installing && self.can_cancel() {
-            buttons = buttons.push(action("Отменить", Msg::Cancel, false));
+            buttons = buttons.push(action(tr!(relocate_cancel), Msg::Cancel, false));
         }
         if !self.demo
             && self.page == Page::Library
             && (matches!(primary, Play | Install | Review)
                 || (featured && matches!(primary, Locked | Installing | Starting | Running)))
         {
-            buttons = buttons.push(action("Открыть сборку", Msg::Go(Page::Details), false));
+            buttons = buttons.push(action(
+                tr!(relocate_open_instance),
+                Msg::Go(Page::Details),
+                false,
+            ));
         }
         buttons.into()
     }
@@ -970,8 +1031,8 @@ impl App {
                 .target
                 .as_ref()
                 .and_then(|t| self.data.instances.iter().find(|it| it.id == t.id));
-            format!(
-                "Запуск доступен после завершения задачи{} · {}",
+            tr!(
+                ui_play_after_the_task_finishes,
                 target.map(|t| format!(" «{}»", t.name)).unwrap_or_default(),
                 self.status
             )
@@ -995,17 +1056,17 @@ impl App {
             info = info.push(iced::widget::progress_bar(0.0..=1., value).girth(6));
         }
         if !self.installer.transfer.is_empty() {
-            info = info.push(line(&self.installer.transfer, 14, REGULAR, MUTED));
+            info = info.push(line(&self.installer.transfer, 14, REGULAR, colors().muted));
         }
         if self.installer.failed && !locked {
             info = info.push(
                 row![
                     (self.primary(it) == Primary::Retry).then(|| action(
-                        "Проверить файлы",
+                        tr!(ui_verify_files),
                         Msg::Install(Action::Prepare),
                         false
                     )),
-                    action("Журнал задачи", Msg::Go(Page::Activity), false)
+                    action(tr!(ui_task_log), Msg::Go(Page::Activity), false)
                 ]
                 .spacing(8),
             );
@@ -1016,15 +1077,15 @@ impl App {
         use Primary::*;
         let short = self.layout().short;
         let (label, color) = match self.primary(it) {
-            Demo => ("Демонстрация", LILAC),
-            Play => ("Готово к запуску", GREEN),
-            Install => ("Требуется установка", LILAC),
-            Review => ("План установки готов", LILAC),
-            Repair | Retry => ("Нужна проверка", WARN),
-            Running => ("В игре", GREEN),
-            Starting => ("Подготовка игры", LILAC),
-            Installing => ("Выполняется задача", LILAC),
-            Locked => ("Другая задача активна", WARN),
+            Demo => (tr!(ui_demo), colors().accent),
+            Play => (tr!(ui_ready_to_play), GREEN),
+            Install => (tr!(ui_installation_required), colors().accent),
+            Review => (tr!(ui_installation_plan_ready), colors().accent),
+            Repair | Retry => (tr!(ui_check_required), WARN),
+            Running => (tr!(ui_in_game), GREEN),
+            Starting => (tr!(ui_preparing_game), colors().accent),
+            Installing => (tr!(ui_task_running), colors().accent),
+            Locked => (tr!(ui_another_task_is_active), WARN),
         };
         let dot = container(space::horizontal())
             .width(8)
@@ -1069,10 +1130,10 @@ impl App {
     fn shortcuts(&self) -> Element<'_, Msg> {
         let mut links = row![].spacing(16);
         for (symbol, title, page) in [
-            (Glyph::Packs, "Моды", Page::Content),
-            (Glyph::World, "Миры", Page::Worlds),
-            (Glyph::Log, "Журнал", Page::Diagnostics),
-            (Glyph::Settings, "Параметры", Page::Edit),
+            (Glyph::Packs, tr!(ui_mods), Page::Content),
+            (Glyph::World, tr!(relocate_worlds), Page::Worlds),
+            (Glyph::Log, tr!(ui_log), Page::Diagnostics),
+            (Glyph::Settings, tr!(ui_settings_alt), Page::Edit),
         ] {
             let face = container(
                 row![
@@ -1095,9 +1156,11 @@ impl App {
             .current()
             .map(|it| it.settings(&self.data.defaults()).memory_mib);
         let header = row![
-            bold("Управление сборкой", 20),
+            bold(tr!(ui_manage_instance), 20),
             space::horizontal(),
-            memory.map(|mib| text(format!("Память   {mib} МиБ")).size(14).color(MUTED))
+            memory.map(|mib| text(tr!(ui_memory_mib_alt, [mib]))
+                .size(14)
+                .color(colors().muted))
         ]
         .align_y(Alignment::Center);
         column![header, links].spacing(16).into()
@@ -1108,20 +1171,20 @@ impl App {
         };
         let mut col = column![
             row![
-                action("К библиотеке", Msg::Go(Page::Library), false),
+                action(tr!(content_library), Msg::Go(Page::Library), false),
                 space::horizontal(),
                 icon_button(
                     Glyph::Star,
                     if it.favorite {
-                        "В избранном"
+                        tr!(ui_favorited)
                     } else {
-                        "В избранное"
+                        tr!(ui_favorite)
                     },
                     Msg::Favorite,
                     Style::Switch(it.favorite)
                 ),
                 self.demo
-                    .then(|| action("Параметры", Msg::Go(Page::Edit), false))
+                    .then(|| action(tr!(ui_settings_alt), Msg::Go(Page::Edit), false))
             ]
             .spacing(12)
         ]
@@ -1129,11 +1192,9 @@ impl App {
         if self.demo {
             col = col
                 .push(bold(&it.name, 28))
-                .push(note(
-                    "Демонстрационные данные. Для игры откройте обычный режим.",
-                ))
+                .push(note(tr!(ui_demo_data_open_regular_mode)))
                 .push(
-                    field("Найти мод", &self.mod_query)
+                    field(tr!(ui_find_a_mod), &self.mod_query)
                         .on_input(Msg::SearchMods)
                         .padding(12),
                 );
@@ -1152,27 +1213,23 @@ impl App {
                 }
             }
             if count == 0 {
-                col = col.push(note("Моды не найдены"))
+                col = col.push(note(tr!(ui_no_mods_found)))
             }
         } else {
             col = col.push(self.featured(it)).push(self.shortcuts());
             if !self.installed(it) {
-                col = col.push(note(
-                    "Перед загрузкой вы увидите размер, папку установки и список изменений.",
-                ));
+                col = col.push(note(tr!(ui_review_the_size_installation_folder)));
                 if it.loader.as_ref().is_some_and(|l| l.kind.has_processors()) {
-                    col = col.push(note(
-                        "Инструменты загрузчика на Java запустятся только после подтверждения.",
-                    ));
+                    col = col.push(note(tr!(ui_java_loader_tools_run_only)));
                 }
             }
             col = col
                 .push(
                     row![
-                        action("Импорт и экспорт", Msg::Go(Page::Packs), false),
-                        action("Сделать копию", Msg::StartTransfer(true), false),
+                        action(tr!(packs_import_and_export), Msg::Go(Page::Packs), false),
+                        action(tr!(ui_make_a_copy), Msg::StartTransfer(true), false),
                         (self.job.is_none() && self.installer.preview.is_none()).then(|| action(
-                            "Проверить и восстановить",
+                            tr!(ui_verify_and_repair),
                             Msg::Install(Action::Prepare),
                             false
                         ))
@@ -1182,8 +1239,8 @@ impl App {
                 .push(self.cover_controls())
                 .push(iced::widget::rule::horizontal(1))
                 .push(Control::new(
-                    "Переместить или удалить",
-                    container(text("Переместить или удалить").size(15))
+                    tr!(ui_move_or_remove),
+                    container(text(tr!(ui_move_or_remove)).size(15))
                         .center_y(40)
                         .padding([0, 16]),
                     Some(Msg::StartRelocate(false)),

@@ -32,6 +32,8 @@ pub struct Plan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Replacement {
     pub path: String,
+    pub curse: bool,
+    pub project: String,
     pub version: String,
     pub enabled: bool,
     sha256: String,
@@ -39,12 +41,20 @@ pub struct Replacement {
 
 impl Replacement {
     pub fn from_item(file: &Item) -> Option<Self> {
-        let Origin::Modrinth { version, .. } = &file.origin else {
-            return None;
+        let (curse, project, version) = match &file.origin {
+            Origin::Modrinth {
+                project, version, ..
+            } if valid_id(project) => (false, project.clone(), version.clone()),
+            Origin::CurseForge { project, file } if *project != 0 && *file != 0 => {
+                (true, project.to_string(), file.to_string())
+            }
+            _ => return None,
         };
         (!file.modified).then(|| Self {
+            curse,
+            project,
             path: file.path.clone(),
-            version: version.clone(),
+            version,
             enabled: file.enabled,
             sha256: file.sha256.clone(),
         })
@@ -100,10 +110,7 @@ impl Plan {
 
     pub fn check_inventory(&self, inventory: &Inventory) -> Result<()> {
         if self.initial != snapshot(inventory) {
-            return Err(
-                "Состав сборки изменился. Выберите версию заново, чтобы проверить зависимости."
-                    .into(),
-            );
+            return Err(tr!(resolve_instance_contents_changed_select_the).into());
         }
         Ok(())
     }
@@ -115,7 +122,7 @@ impl Dependency {
             .as_deref()
             .or(self.project_id.as_deref())
             .or(self.version_id.as_deref())
-            .unwrap_or("без имени")
+            .unwrap_or(tr!(resolve_unnamed))
     }
     fn matches(&self, project: &str, version: &str) -> bool {
         (self.project_id.is_some() || self.version_id.is_some())
@@ -126,7 +133,7 @@ impl Dependency {
 
 pub struct Resolver<'a> {
     plan: Plan,
-    installed: BTreeMap<&'a str, Vec<(&'a str, &'a Item)>>,
+    installed: BTreeMap<String, Vec<(String, &'a Item)>>,
     occupied: BTreeMap<String, Vec<&'a str>>,
     reused: BTreeSet<String>,
     pins: BTreeMap<String, String>,
@@ -168,29 +175,32 @@ impl<'a> Resolver<'a> {
                 .entry(path.to_lowercase())
                 .or_default()
                 .push(&file.path);
-            if let Origin::Modrinth {
-                project, version, ..
-            } = &file.origin
-            {
-                this.installed
-                    .entry(project)
-                    .or_default()
-                    .push((version, file));
-            }
+            let (project, version) = match (&file.origin, selected.curse.is_some()) {
+                (
+                    Origin::Modrinth {
+                        project, version, ..
+                    },
+                    false,
+                ) => (project.clone(), version.clone()),
+                (Origin::CurseForge { project, file }, true) => {
+                    (project.to_string(), file.to_string())
+                }
+                _ => continue,
+            };
+            this.installed
+                .entry(project)
+                .or_default()
+                .push((version, file));
         }
         let current = this.installed.get(selected.project.as_str());
         match (&replace, current.map(Vec::as_slice)) {
             (Some(path), Some([(_, file)]))
                 if file.path == *path && file.kind == selected.kind && !file.modified => {}
             (Some(_), _) => {
-                return Err(
-                    "Исходный файл изменён, перемещён или не соответствует проекту.".into(),
-                );
+                return Err(tr!(resolve_source_file_changed_moved_or).into());
             }
             (None, Some(_)) => {
-                return Err(
-                    "Проект уже установлен. Откройте его в списке файлов для смены версии.".into(),
-                );
+                return Err(tr!(resolve_project_already_installed_open_it).into());
             }
             (None, None) => {}
         }
@@ -199,28 +209,37 @@ impl<'a> Resolver<'a> {
     }
 
     fn add(&mut self, file: Selection) -> Result<()> {
+        if self
+            .plan
+            .files
+            .first()
+            .is_some_and(|first| first.curse.is_some() != file.curse.is_some())
+        {
+            return Err("Mixed catalog providers".into());
+        }
         if self.plan.files.len() >= MAX_PROJECTS
             || self.plan.bytes() + file.artifact.size > MAX_TOTAL
         {
-            return Err("Слишком много обязательных зависимостей или превышен лимит 4 ГиБ.".into());
+            return Err(tr!(resolve_too_many_required_dependencies_or).into());
         }
         if self.plan.files.iter().any(|other| {
             other.kind == file.kind && other.filename.to_lowercase() == file.filename.to_lowercase()
         }) {
-            return Err(format!("Два проекта используют имя {}.", file.filename));
+            return Err(tr!(resolve_two_projects_use_the_name, file.filename));
         }
         if let Some(items) = self.installed.get(file.project.as_str()) {
             let [(version, item)] = items.as_slice() else {
-                return Err(format!("Несколько файлов проекта {}.", file.title));
+                return Err(tr!(resolve_multiple_files_for_project, file.title));
             };
             if item.modified || item.kind != file.kind {
-                return Err(format!("Замена недоступна — {}.", item.path));
+                return Err(tr!(resolve_cannot_replace, item.path));
             }
             if *version == file.version {
-                return Err(format!("Эта версия уже установлена — {}.", item.path));
+                return Err(tr!(resolve_this_version_is_already_installed, item.path));
             }
             self.reused.remove(&item.path);
-            let previous = Replacement::from_item(item).ok_or("Недоступный источник файла.")?;
+            let previous =
+                Replacement::from_item(item).ok_or(tr!(resolve_file_source_unavailable))?;
             self.plan
                 .replacements
                 .insert(file.project.clone(), previous);
@@ -233,26 +252,24 @@ impl<'a> Resolver<'a> {
         if let Some(paths) = self.occupied.get(&destination.to_lowercase())
             && let Some(path) = paths.iter().find(|&&path| Some(path) != previous)
         {
-            return Err(format!(
-                "Имя занято файлом {path}. Проверьте его в списке файлов."
-            ));
+            return Err(tr!(resolve_name_already_used_by_check, [path]));
         }
         for dep in file.dependencies.iter().cloned() {
             if dep.project_id.as_deref().is_some_and(|id| !valid_id(id))
                 || dep.version_id.as_deref().is_some_and(|id| !valid_id(id))
             {
-                return Err("Некорректный идентификатор зависимости.".into());
+                return Err(tr!(resolve_invalid_dependency_id).into());
             }
             match dep.dependency_type {
                 Relation::Required if dep.version_id.is_some() => self.queue.push_front(dep),
                 Relation::Required if dep.project_id.is_some() => self.queue.push_back(dep),
                 Relation::Required => {
-                    return Err(format!("Потребуется установить вручную — {}.", dep.label()));
+                    return Err(tr!(resolve_manual_installation_required, dep.label()));
                 }
                 Relation::Incompatible => self.conflicts.push(dep),
                 Relation::Optional => {
                     self.notes
-                        .insert(format!("Необязательная зависимость — {}.", dep.label()));
+                        .insert(tr!(resolve_optional_dependency, dep.label()));
                 }
                 Relation::Embedded => {}
             }
@@ -274,11 +291,11 @@ impl<'a> Resolver<'a> {
         // Revisit reachable edges only. The discarded version may have introduced
         // downloads, removals, optional notes and incompatibilities of its own.
         if self.revisions >= MAX_PROJECTS {
-            return Err("Не удалось согласовать версии зависимостей.".into());
+            return Err(tr!(resolve_could_not_resolve_dependency_versions).into());
         }
         self.revisions += 1;
         let mut selected = std::mem::take(&mut self.plan.files).into_iter();
-        let root = selected.next().ok_or("Не выбран основной файл.")?;
+        let root = selected.next().ok_or(tr!(resolve_no_main_file_selected))?;
         self.replay = selected.map(|f| (f.project.clone(), f)).collect();
         self.replay.insert(file.project.clone(), file);
         self.plan.replacements.clear();
@@ -298,7 +315,7 @@ impl<'a> Resolver<'a> {
             (Some(dep), Some(file)) if dep.matches(&file.project, &file.version) => {
                 self.accept(&dep, file)?;
             }
-            _ => return Err("Ответ каталога не совпал с запрошенной зависимостью.".into()),
+            _ => return Err(tr!(resolve_catalog_response_does_not_match).into()),
         }
         while let Some(dep) = self.queue.pop_front() {
             if let Some(project) = &dep.project_id
@@ -319,7 +336,7 @@ impl<'a> Resolver<'a> {
             let request = match (&dep.version_id, &dep.project_id) {
                 (Some(id), _) => Request::Version(id.clone()),
                 (None, Some(id)) => Request::Project(id.clone()),
-                _ => return Err("Для зависимости нет идентификатора.".into()),
+                _ => return Err(tr!(resolve_missing_dependency_id).into()),
             };
             self.pending = Some(dep);
             return Ok(Resolution::Need(request));
@@ -331,12 +348,12 @@ impl<'a> Resolver<'a> {
                 .iter()
                 .any(|f| dep.matches(&f.project, &f.version))
                 || self.installed.iter().any(|(id, entries)| {
-                    !self.plan.replacements.contains_key(*id)
+                    !self.plan.replacements.contains_key(id)
                         && entries.iter().any(|(v, f)| f.enabled && dep.matches(id, v))
                 });
             if conflict {
-                return Err(format!(
-                    "Modrinth указывает несовместимость с {}.",
+                return Err(tr!(
+                    resolve_the_catalog_reports_an_incompatibility,
                     dep.label()
                 ));
             }
@@ -345,7 +362,7 @@ impl<'a> Resolver<'a> {
         self.plan.notes.extend(
             self.reused
                 .iter()
-                .map(|path| format!("Уже установлено — {path}.")),
+                .map(|path| tr!(resolve_already_installed, [path])),
         );
         Ok(Resolution::Complete(self.plan.clone()))
     }
@@ -355,14 +372,20 @@ impl<'a> Resolver<'a> {
             && let Some(old) = self.pins.insert(project.to_owned(), version.to_owned())
             && old != version
         {
-            return Err(format!("Требуются разные версии проекта {project}."));
+            return Err(tr!(
+                resolve_conflicting_versions_of_project_required,
+                [project]
+            ));
         }
         if let Some(selected) = self.plan.files.iter().find(|f| f.project == project) {
             if version.is_some_and(|v| v != selected.version) {
                 if self.plan.files[0].project != project {
                     return Ok(false);
                 }
-                return Err(format!("Требуются разные версии проекта {project}."));
+                return Err(tr!(
+                    resolve_conflicting_versions_of_project_required,
+                    [project]
+                ));
             }
             return Ok(true);
         }
@@ -370,13 +393,10 @@ impl<'a> Resolver<'a> {
             return Ok(false);
         };
         let [(current, item)] = items.as_slice() else {
-            return Err(format!("Найдено несколько файлов зависимости {project}."));
+            return Err(tr!(resolve_multiple_files_found_for_dependency, [project]));
         };
         if !item.enabled || item.modified {
-            return Err(format!(
-                "Проверьте зависимость {}. Файл отключён или изменён вручную.",
-                item.path
-            ));
+            return Err(tr!(resolve_check_dependency_the_file_is, item.path));
         }
         if version.is_some_and(|v| v != *current) {
             return Ok(false);

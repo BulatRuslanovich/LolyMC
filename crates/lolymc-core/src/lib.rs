@@ -1,3 +1,5 @@
+#[macro_use]
+pub mod i18n;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -68,4 +70,5 @@ pub mod loader;
 pub mod minecraft;
 pub mod modrinth;
 pub mod packs;
+pub mod releases;
 pub mod transfer;

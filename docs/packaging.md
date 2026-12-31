@@ -1,25 +1,58 @@
 # Build local packages
 
-1. On each x64 target, run `cargo build --release --locked -p lolymc-desktop` and test `--demo`. If the logo changed, run `cargo run --locked -p lolymc-desktop --example export_brand`.
-2. On the Linux packaging host, install NSIS 3, squashfs-tools with Zstandard and desktop-file-utils. Copy the Windows executable into `staging/`.
-3. Place [runtime-x86_64](https://github.com/AppImage/type2-runtime/releases/tag/20251108) and its [license](https://github.com/AppImage/type2-runtime/blob/20251108/LICENSE) in `staging/`. Name the license `type2-runtime.LICENSE`. The packager verifies both SHA-256 hashes.
-4. Add [third-party notices](dependencies.md) for each platform. Use a fresh output directory for each run.
+The current development builds are unsigned. Use an isolated library for testing. Keep credentials, settings, worlds, game files and caches outside the distribution.
+
+## Build the executables
+
+On an x64 Linux host, install stable Rust, Docker, MinGW-w64, Python 3, NSIS 3, squashfs-tools with Zstandard and desktop-file-utils. Run from the repository root. If the logo changed, regenerate the assets with `cargo run --locked -p lolymc-desktop --example export_brand` first.
 
 ~~~sh
+rustup target add x86_64-pc-windows-gnu
+bash packaging/build-linux.sh
+bash packaging/build-windows-gnu.sh
+~~~
+
+The Linux build uses Debian 12 for its system libraries. Cargo fetches locked dependencies on the host. The container compiles with networking disabled and mounts the checkout and registry read-only. Check the ELF library requirements with `readelf --version-info target/bookworm/release/lolymc-desktop` before testing on older distributions.
+
+The Windows script remaps local source paths. For native Windows builds, run `cargo build --release --locked -p lolymc-desktop` on Windows and copy the executable to the packaging host. For MSVC, substitute `x86_64-pc-windows-msvc` in the notices command and use the matching executable. Test both targets with `--demo`.
+
+## Assemble and verify
+
+Place [runtime-x86_64](https://github.com/AppImage/type2-runtime/releases/tag/20251108) and its [license](https://github.com/AppImage/type2-runtime/blob/20251108/LICENSE) in `target/staging/`. Name the license `type2-runtime.LICENSE`. The packager verifies both SHA-256 hashes. Generate [third-party notices](dependencies.md) for each build and use a fresh output directory.
+
+~~~sh
+mkdir -p target/staging
+python3 packaging/notices.py x86_64-pc-windows-gnu target/staging/windows.txt
+python3 packaging/notices.py x86_64-unknown-linux-gnu target/staging/linux.txt
 cargo run --locked -p lolymc-runtime --example package -- \
-  --windows staging/lolymc-desktop.exe \
-  --linux target/release/lolymc-desktop \
-  --runtime staging/runtime-x86_64 \
-  --windows-notices staging/THIRD-PARTY-NOTICES-Windows.txt \
-  --linux-notices staging/THIRD-PARTY-NOTICES-Linux.txt \
+  --windows target/x86_64-pc-windows-gnu/release/lolymc-desktop.exe \
+  --linux target/bookworm/release/lolymc-desktop \
+  --runtime target/staging/runtime-x86_64 \
+  --windows-notices target/staging/windows.txt \
+  --linux-notices target/staging/linux.txt \
   --out-dir target/dist/candidate
 (cd target/dist/candidate && sha256sum -c SHA256SUMS)
 ~~~
 
+For a release, prepare the matching source archive from the same clean revision used for both builds. Include the lockfile, licenses, assets and packaging scripts. Replace the example version with the desktop version.
+
+~~~sh
+version=0.0.2-dev
+git archive --format=tar.gz --prefix="LolyMC-$version/" \
+  -o "target/dist/candidate/LolyMC-$version-source.tar.gz" HEAD
+(cd target/dist/candidate && sha256sum LolyMC-* > SHA256SUMS && sha256sum -c SHA256SUMS)
+~~~
+
+Review the archive and notices. If signing is added, sign the executables before packaging, sign the final installers and regenerate the checksums after signing. Checksums alone cannot identify the publisher.
+
 ## Test before release
 
-- **Windows ZIP** — Extract to a writable folder and run `LolyMC/lolymc-desktop.exe`. Preserve `LolyMC-data` during upgrades.
+- **Windows ZIP** — Extract to a writable folder and run `LolyMC/lolymc-desktop.exe`. Preserve the entire `LolyMC-data` folder during upgrades.
 - **Windows installer** — Test installation, upgrade, rollback and removal with an isolated library. Compare world files after each step.
 - **AppImage** — Run `chmod +x LolyMC-*.AppImage` and launch with `--demo`. Without FUSE, use `--appimage-extract-and-run --demo`. Use persistent `XDG_CONFIG_HOME` and `XDG_DATA_HOME` directories. AppImage disables `--portable`.
 
-Verify artifact provenance and signatures separately. Current builds are unsigned and for local testing.
+### Local checks on 31 December 2026
+
+**Linux** — A host build requested glibc 2.43. Rebuilding on Debian 12 lowered the highest required GLIBC symbol version to 2.35. The AppImage opened under Debian 12 and 13 Xvfb with extraction enabled. On the host, a FUSE launch under Weston reused the existing English XDG library. The mounted executable matched the Debian build. Physical displays, fractional Wayland scaling and cold starts still need testing.
+
+**Windows** — The x64 GNU build ran under Wine 10. Tests covered installation, replacement with an earlier development build, another upgrade, removal, reinstall and a portable library moved to a Cyrillic directory. Both builds had the same development version. A separate fault injection after replacing two files restored all four previous hashes. Synthetic saves and an unrelated file survived. Repeat on clean native Windows, including ACLs and a removable drive.

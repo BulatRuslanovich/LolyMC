@@ -2,7 +2,7 @@
 use crate::{
     App, Msg, Page,
     installer::size,
-    ui::{BASE, LILAC, MUTED, Motif, PANEL, action, bold, empty, note, tab},
+    ui::{Motif, action, bold, colors, empty, note, tab},
 };
 use iced::{
     Alignment, Element, Fill, Task, border, color,
@@ -67,18 +67,15 @@ fn summary(outcome: Outcome) -> (Tab, String) {
     match outcome {
         Outcome::Saved(backup) => (
             Tab::Copies(backup.kind),
-            format!("Сохранено локально   ·   {}", size(backup.bytes)),
+            tr!(worlds_saved_locally, size(backup.bytes)),
         ),
-        Outcome::World { folder } => (
-            Tab::Worlds,
-            format!("Мир добавлен в папку «{folder}». В игре его название останется прежним."),
-        ),
+        Outcome::World { folder } => (Tab::Worlds, tr!(worlds_world_added_to_its_in, [folder])),
         Outcome::RestoredMods { undo } => (
             Tab::Copies(BackupKind::Mods),
             if undo.is_some() {
-                "Моды восстановлены. Предыдущий набор доступен в снимках."
+                tr!(worlds_mods_restored_the_previous_set)
             } else {
-                "Моды восстановлены."
+                tr!(worlds_mods_restored)
             }
             .into(),
         ),
@@ -207,7 +204,7 @@ impl App {
         let Some(entry) = self.current().cloned() else {
             return Task::none();
         };
-        let cancel = self.start_job(&entry, "Проверка файлов…".into());
+        let cancel = self.start_job(&entry, tr!(worlds_checking_files).into());
         self.go(Page::Worlds);
         self.worlds.pending = None;
         self.worlds.message.clear();
@@ -240,7 +237,7 @@ impl App {
                 Ok((tab, message)) => (tab, message, Ok(())),
                 Err(error) => (self.worlds.tab, String::new(), Err(error)),
             };
-            self.finish_job(result, &message, "Не удалось завершить операцию");
+            self.finish_job(result, &message, tr!(worlds_could_not_finish_operation));
             if self.page == Page::Worlds && self.selected_vault().as_ref() == Some(&target) {
                 self.worlds.message = self.status.clone();
                 self.worlds.tab = tab;
@@ -253,15 +250,15 @@ impl App {
                 && self.job.as_ref().is_some_and(|job| job.check().is_ok())
             {
                 let stage = match p.phase {
-                    Phase::Inspect => "Проверка файлов",
-                    Phase::Copy => "Копирование",
-                    Phase::Undo => "Снимок текущих модов",
-                    Phase::Restore => "Восстановление",
+                    Phase::Inspect => tr!(worlds_checking_files_alt),
+                    Phase::Copy => tr!(worlds_copying),
+                    Phase::Undo => tr!(worlds_snapshot_of_current_mods),
+                    Phase::Restore => tr!(worlds_restoring),
                 };
                 self.status = if p.total == 0 {
                     format!("{stage}…")
                 } else {
-                    format!("{stage}   ·   {} из {}", size(p.done), size(p.total))
+                    tr!(worlds_of, [stage], size(p.done), size(p.total))
                 };
                 self.progress = (p.total > 0).then_some(p.done as f32 / p.total.max(1) as f32);
             }
@@ -286,7 +283,7 @@ impl App {
                         state.catalog = catalog;
                         return state.show(target, state.tab, 0);
                     }
-                    Err(e) => state.message = format!("Не удалось прочитать папку. {e}"),
+                    Err(e) => state.message = tr!(worlds_could_not_read_folder, [e]),
                 }
             }
             Action::Picture(seq, picture, thumb) if seq == state.sequence => {
@@ -306,7 +303,7 @@ impl App {
                 });
             }
             Action::Opened(seq, Err(e)) if seq == state.sequence => {
-                state.message = format!("Не удалось открыть. {e}")
+                state.message = tr!(worlds_could_not_open, [e])
             }
             Action::Prepare(op) if self.job.is_none() && state.scan.is_none() => {
                 if let Operation::Restore(kind, id) = &op {
@@ -341,7 +338,7 @@ fn card<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
     container(content)
         .width(Fill)
         .padding(16)
-        .style(|_| container::background(PANEL).border(border::rounded(12)))
+        .style(|_| container::background(colors().panel).border(border::rounded(12)))
         .into()
 }
 fn details<'a>(date_time: u64, bytes: u64) -> Element<'a, Msg> {
@@ -351,7 +348,7 @@ fn details<'a>(date_time: u64, bytes: u64) -> Element<'a, Msg> {
         size(bytes)
     ))
     .size(14)
-    .color(MUTED)
+    .color(colors().muted)
     .into()
 }
 
@@ -363,7 +360,7 @@ impl State {
                 .height(Fill)
                 .content_fit(iced::ContentFit::Contain)
                 .into(),
-            Some(None) => note("Нет превью").into(),
+            Some(None) => note(tr!(worlds_no_preview)).into(),
             None => note("…").into(),
         };
         container(preview)
@@ -373,7 +370,7 @@ impl State {
             } else {
                 iced::Length::Fixed(84.)
             })
-            .style(|_| container::background(BASE).border(border::rounded(8)))
+            .style(|_| container::background(colors().base).border(border::rounded(8)))
             .into()
     }
     fn backup_card<'a>(&'a self, backup: &'a Backup, enabled: bool) -> Element<'a, Msg> {
@@ -382,22 +379,22 @@ impl State {
         let title = if world {
             &backup.folder
         } else if backup.before_restore {
-            "Перед откатом"
+            tr!(worlds_before_rollback)
         } else {
-            "Снимок модов"
+            tr!(worlds_mod_snapshot)
         };
         let mut line = row![
             column![
                 bold(title, 18),
                 details(backup.created, backup.bytes),
-                text(format!(
-                    "Minecraft {}    ·    {}    ·    Файлов {}",
+                text(tr!(
+                    worlds_minecraft_files,
                     backup.version,
                     backup.loader.as_deref().unwrap_or("Vanilla"),
                     backup.files
                 ))
                 .size(14)
-                .color(MUTED),
+                .color(colors().muted),
             ]
             .width(Fill)
             .spacing(6)
@@ -405,18 +402,38 @@ impl State {
         .spacing(10)
         .align_y(Alignment::Center);
         if enabled && self.pending.as_ref() != Some(&op) {
-            line = line.push(control("Восстановить", Action::Prepare(op.clone()), false))
+            line = line.push(control(
+                tr!(relocate_restore),
+                Action::Prepare(op.clone()),
+                false,
+            ))
         }
         let mut body = column![line].spacing(12);
         if enabled && self.pending.as_ref() == Some(&op) {
-            body=body.push(text(if world{
-                "Создать новую папку в saves? Существующие миры останутся без изменений. Проверьте версию Minecraft перед входом в мир."
-            } else {
-                "Заменить содержимое папки mods? Перед заменой сохраним снимок текущих файлов. Миры и настройки останутся без изменений."
-            }).color(color!(0xffce98))).push(row![
-                control(if world{"Создать мир из копии"}else{"Вернуть моды"},Action::Confirm,true),
-                control("Отмена",Action::Dismiss,false)
-            ].spacing(10));
+            body = body
+                .push(
+                    text(if world {
+                        tr!(worlds_create_a_new_folder_in)
+                    } else {
+                        tr!(worlds_replace_the_mods_folder_contents)
+                    })
+                    .color(color!(0xffce98)),
+                )
+                .push(
+                    row![
+                        control(
+                            if world {
+                                tr!(worlds_create_world_from_backup)
+                            } else {
+                                tr!(worlds_restore_mods)
+                            },
+                            Action::Confirm,
+                            true
+                        ),
+                        control(tr!(content_cancel), Action::Dismiss, false)
+                    ]
+                    .spacing(10),
+                );
         }
         card(body)
     }
@@ -428,15 +445,15 @@ impl State {
             Tab::Worlds => {
                 if self.catalog.worlds.is_empty() {
                     body = body.push(empty(
-                    Motif::Island,
-                    "Миров пока нет",
-                    "Сохраните мир в игре и обновите список. Здесь вы сможете открыть его папку или создать резервную копию.",
-                ))
+                        Motif::Island,
+                        tr!(worlds_no_worlds_yet),
+                        tr!(worlds_save_a_world_in_game),
+                    ))
                 }
                 for world in self.catalog.worlds.iter().skip(start).take(PER_PAGE) {
                     let name = &world.folder;
                     let mut controls = row![control(
-                        "Папка",
+                        tr!(worlds_folder),
                         Action::Open(Location::World(name.clone())),
                         false
                     )]
@@ -444,12 +461,12 @@ impl State {
                     if enabled {
                         controls = controls
                             .push(control(
-                                "Сделать дубликат",
+                                tr!(worlds_duplicate),
                                 Action::Prepare(Operation::Duplicate(name.clone())),
                                 false,
                             ))
                             .push(control(
-                                "В резерв",
+                                tr!(worlds_back_up),
                                 Action::Prepare(Operation::BackUp(name.clone())),
                                 true,
                             ));
@@ -474,8 +491,8 @@ impl State {
                 if self.catalog.screenshots.is_empty() {
                     body = body.push(empty(
                         Motif::Island,
-                        "Скриншотов пока нет",
-                        "Нажмите F2 в игре и обновите список, чтобы увидеть первый снимок.",
+                        tr!(worlds_no_screenshots_yet),
+                        tr!(worlds_press_f2_in_game_and),
                     ))
                 }
                 let end = (start + PER_PAGE).min(self.catalog.screenshots.len());
@@ -490,11 +507,10 @@ impl State {
                         ]
                         .spacing(8);
                         if self.pictures.get(&picture).is_some_and(Option::is_none) {
-                            info = info
-                                .push(note("Файл повреждён или превышает ограничение размера."));
+                            info = info.push(note(tr!(worlds_file_damaged_or_too_large)));
                         }
                         line = line.push(card(info.push(control(
-                            "Открыть оригинал",
+                            tr!(worlds_open_original),
                             Action::Open(Location::Picture(picture)),
                             false,
                         ))));
@@ -513,35 +529,37 @@ impl State {
                     .filter(|b| b.kind == kind)
                     .fold(0u64, |sum, b| sum.saturating_add(b.bytes));
                 let mut controls = row![
-                    text(format!("Копий {}    ·    {}", self.count(), size(total)))
-                        .color(LILAC)
+                    text(tr!(worlds_backups, self.count(), size(total)))
+                        .color(colors().accent)
                         .width(Fill)
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center);
                 if self.count() > 0 {
                     controls = controls.push(control(
-                        "Папка",
+                        tr!(worlds_folder),
                         Action::Open(Location::Backups(kind)),
                         false,
                     ))
                 }
                 if enabled && kind == BackupKind::Mods {
                     controls = controls.push(control(
-                        "Создать снимок",
+                        tr!(worlds_create_snapshot),
                         Action::Prepare(Operation::SnapshotMods),
                         true,
                     ));
                 }
-                body=body.push(controls).push(note("Хранятся на этом компьютере до ручного удаления. Перед восстановлением проверим целостность файлов."));
+                body = body
+                    .push(controls)
+                    .push(note(tr!(worlds_stored_on_this_computer_until)));
                 if self.count() == 0 {
                     body = body.push(empty(
                         Motif::Parcel,
-                        "Резервных копий пока нет",
+                        tr!(worlds_no_backups_yet),
                         if kind == BackupKind::World {
-                            "Для создания копии выберите мир во вкладке «Миры»."
+                            tr!(worlds_select_a_world_under_worlds)
                         } else {
-                            "Снимок сохраняет всю папку mods, включая отключённые файлы."
+                            tr!(worlds_a_snapshot_saves_the_entire)
                         },
                     ))
                 }
@@ -566,14 +584,14 @@ impl App {
         let state = &self.worlds;
         let mut body = column![
             row![
-                bold("Миры и снимки", 28).width(Fill),
-                control("Обновить", Action::Refresh, false),
-                action("Назад", Msg::Back, false)
+                bold(tr!(worlds_worlds_and_snapshots), 28).width(Fill),
+                control(tr!(diagnostics_refresh), Action::Refresh, false),
+                action(tr!(content_back), Msg::Back, false)
             ]
             .spacing(10)
             .align_y(Alignment::Center),
             text(self.current().map_or("", |it| &it.name))
-                .color(LILAC)
+                .color(colors().accent)
                 .size(16),
         ]
         .width(Fill)
@@ -583,7 +601,7 @@ impl App {
                 row![
                     text(&self.status).width(Fill),
                     self.can_cancel()
-                        .then(|| action("Отменить", Msg::Cancel, false))
+                        .then(|| action(tr!(relocate_cancel), Msg::Cancel, false))
                 ]
                 .align_y(Alignment::Center),
             );
@@ -591,22 +609,22 @@ impl App {
                 body = body.push(progress_bar(0.0..=1., value));
             }
         } else if self.job.is_some() {
-            body = body.push(note(
-                "Копирование и восстановление будут доступны после завершения текущей задачи.",
-            ));
+            body = body.push(note(tr!(worlds_copy_and_restore_will_be)));
         }
         if !state.message.is_empty() {
-            body = body.push(text(&state.message).color(LILAC))
+            body = body.push(text(&state.message).color(colors().accent))
         }
         if state.scan.is_some() {
-            return body.push(note("Проверяем папки и размеры файлов…")).into();
+            return body
+                .push(note(tr!(worlds_checking_folders_and_file_sizes)))
+                .into();
         }
         let mut tabs = row![].spacing(8);
         for (label, kind) in [
-            ("Миры", Tab::Worlds),
-            ("Скриншоты", Tab::Screenshots),
-            ("Копии миров", Tab::Copies(BackupKind::World)),
-            ("Снимки модов", Tab::Copies(BackupKind::Mods)),
+            (tr!(relocate_worlds), Tab::Worlds),
+            (tr!(worlds_screenshots), Tab::Screenshots),
+            (tr!(worlds_world_backups), Tab::Copies(BackupKind::World)),
+            (tr!(worlds_mod_snapshots), Tab::Copies(BackupKind::Mods)),
         ] {
             tabs = tabs.push(tab(
                 label,
@@ -617,20 +635,19 @@ impl App {
         body = body.push(tabs);
         if state.count() > PER_PAGE {
             let pages = state.count().div_ceil(PER_PAGE);
-            let mut line =
-                row![text(format!("Страница {} из {pages}", state.page + 1)).width(Fill)]
-                    .spacing(8)
-                    .align_y(Alignment::Center);
+            let mut line = row![text(tr!(relocate_page_of, [pages], state.page + 1)).width(Fill)]
+                .spacing(8)
+                .align_y(Alignment::Center);
             if state.page > 0 {
                 line = line.push(control(
-                    "Предыдущая",
+                    tr!(worlds_previous),
                     Action::Switch(state.tab, state.page - 1),
                     false,
                 ));
             }
             if state.page + 1 < pages {
                 line = line.push(control(
-                    "Следующая",
+                    tr!(worlds_next),
                     Action::Switch(state.tab, state.page + 1),
                     false,
                 ));

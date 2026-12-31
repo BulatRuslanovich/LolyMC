@@ -67,6 +67,30 @@ fn profile_images_and_bound_nicknames_survive_a_switch_and_reopen() {
 }
 
 #[test]
+fn missing_instance_keeps_cover_preview_for_retry_without_recreating_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let slot = Slot::Cover {
+        root: root.into(),
+        id: "travel".into(),
+    };
+    let input = root.join("original.png");
+    png(&input);
+    let preview = slot.prepare(&input).unwrap();
+    fs::remove_file(input).unwrap();
+    let error = slot.apply(Some(&preview)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        lolymc_core::tr!(visuals_instance_missing)
+    );
+    assert!(!root.join("instances").exists());
+
+    fs::create_dir_all(root.join("instances/travel")).unwrap();
+    slot.apply(Some(&preview)).unwrap();
+    assert_eq!(slot.load(false).unwrap().as_ref(), Some(preview.preview()));
+}
+
+#[test]
 fn replacement_is_bound_to_the_reviewed_image_and_respects_the_instance_lock() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

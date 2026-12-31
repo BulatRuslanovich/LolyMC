@@ -14,7 +14,9 @@ use std::{
 use zip::ZipArchive;
 
 pub(super) type Archive = ZipArchive<BufReader<File>>;
-const BAD: &str = "Некорректный каталог ZIP или превышен лимит архива.";
+fn bad_message() -> &'static str {
+    tr!(archive_invalid_zip_directory_or_archive)
+}
 const MAX_DIRECTORY: u64 = 64 * 1024 * 1024;
 
 // zip 6 builds an index keyed by filename and silently folds duplicate entries.
@@ -23,7 +25,7 @@ const MAX_DIRECTORY: u64 = 64 * 1024 * 1024;
 fn directory(file: &mut File) -> Result<(usize, u64)> {
     let len = file.metadata()?.len();
     if !(22..=MAX_TOTAL + MAX_DIRECTORY).contains(&len) {
-        return Err(BAD.into());
+        return Err(bad_message().into());
     }
     let mut tail = vec![0; len.min(65_535 + 22 + 20) as usize];
     file.seek(SeekFrom::End(-(tail.len() as i64)))?;
@@ -31,7 +33,7 @@ fn directory(file: &mut File) -> Result<(usize, u64)> {
     let end = tail
         .windows(22)
         .rposition(|b| b.starts_with(b"PK\x05\x06"))
-        .ok_or(BAD)?;
+        .ok_or(bad_message())?;
     let header = &tail[end..];
     let word = |pos| u16::from_le_bytes([header[pos], header[pos + 1]]);
     if header.len() != 22 + usize::from(word(20))
@@ -39,7 +41,7 @@ fn directory(file: &mut File) -> Result<(usize, u64)> {
         || word(6) != 0
         || word(8) != word(10)
     {
-        return Err(BAD.into());
+        return Err(bad_message().into());
     }
     let mut count = u64::from(word(10));
     let mut size = u64::from(u32::from_le_bytes(header[12..16].try_into()?));
@@ -48,7 +50,7 @@ fn directory(file: &mut File) -> Result<(usize, u64)> {
     if end >= 20 && tail[end - 20..end - 16] == *b"PK\x06\x07" {
         let start = u64::from_le_bytes(tail[end - 12..end - 4].try_into()?);
         if start > catalog_end.saturating_sub(76) {
-            return Err(BAD.into());
+            return Err(bad_message().into());
         }
         file.seek(SeekFrom::Start(start))?;
         let mut record = [0; 56];
@@ -57,7 +59,7 @@ fn directory(file: &mut File) -> Result<(usize, u64)> {
             || record[16..24] != [0; 8]
             || record[24..32] != record[32..40]
         {
-            return Err(BAD.into());
+            return Err(bad_message().into());
         }
         count = u64::from_le_bytes(record[32..40].try_into()?);
         size = u64::from_le_bytes(record[40..48].try_into()?);
@@ -69,7 +71,7 @@ fn directory(file: &mut File) -> Result<(usize, u64)> {
         || size > MAX_DIRECTORY
         || offset.checked_add(size) != Some(catalog_end)
     {
-        return Err(BAD.into());
+        return Err(bad_message().into());
     }
     file.rewind()?;
     Ok((count as usize, offset))
@@ -79,13 +81,13 @@ pub(super) fn open(path: &Path, cancel: &Cancel) -> Result<Archive> {
     cancel.check()?;
     let meta = path.symlink_metadata()?;
     if is_link(&meta) || !meta.is_file() {
-        return Err("Выберите обычный файл архива.".into());
+        return Err(tr!(archive_choose_a_regular_archive_file).into());
     }
     let mut file = File::open(path)?;
     let (count, offset) = directory(&mut file)?;
     let mut zip = ZipArchive::new(BufReader::new(file))?;
     if zip.len() != count || zip.central_directory_start() != offset || zip.offset() != 0 {
-        return Err("Повторяющиеся имена или некорректный каталог ZIP.".into());
+        return Err(tr!(archive_duplicate_names_or_invalid_zip).into());
     }
     // Check both copies of each name and the byte ranges before using any entry.
     zip.validate_header_consistency()?;
@@ -104,22 +106,21 @@ pub(super) fn open(path: &Path, cancel: &Cancel) -> Result<Archive> {
             || (dir && item.size() != 0)
             || name.contains('\u{fffd}')
         {
-            return Err(
-                "В архиве есть недопустимое имя, ссылка, специальный или зашифрованный файл."
-                    .into(),
-            );
+            return Err(tr!(archive_the_archive_contains_an_invalid).into());
         }
         paths.add(name.strip_suffix('/').unwrap_or(&name), dir, item.size())?;
-        let start = item.data_start().ok_or(BAD)?;
-        let stop = start.checked_add(item.compressed_size()).ok_or(BAD)?;
+        let start = item.data_start().ok_or(bad_message())?;
+        let stop = start
+            .checked_add(item.compressed_size())
+            .ok_or(bad_message())?;
         if stop > offset || item.header_start() >= start {
-            return Err(BAD.into());
+            return Err(bad_message().into());
         }
         ranges.push((item.header_start(), stop));
     }
     ranges.sort_unstable();
     if ranges.windows(2).any(|p| p[0].1 > p[1].0) {
-        return Err("В ZIP есть перекрывающиеся файлы.".into());
+        return Err(tr!(archive_overlapping_zip_entries).into());
     }
     Ok(zip)
 }
@@ -128,12 +129,12 @@ pub(super) fn index(zip: &mut Archive, name: &str) -> Result<Vec<u8>> {
     let item = zip.by_name(name)?;
     let size = item.size();
     if !item.is_file() || size > MAX_INDEX {
-        return Err("Недопустимый размер описания сборки.".into());
+        return Err(tr!(archive_invalid_instance_metadata_size).into());
     }
     let mut bytes = Vec::new();
     item.take(size + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 != size {
-        return Err(BAD.into());
+        return Err(bad_message().into());
     }
     Ok(bytes)
 }
@@ -152,7 +153,7 @@ pub(super) fn digest(zip: Archive, cancel: &Cancel) -> Result<Checksum> {
         if n == 0 {
             return Ok(Checksum::Sha256(format!("{:x}", digest.finalize())));
         }
-        remaining = remaining.checked_sub(n as u64).ok_or(BAD)?;
+        remaining = remaining.checked_sub(n as u64).ok_or(bad_message())?;
         digest.update(&buffer[..n]);
     }
 }

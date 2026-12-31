@@ -65,7 +65,7 @@ fn visit(
     // A broken entry on one tab must not prevent recovery from another tab.
     let mut warn = |message: String| match warnings.len() {
         0..16 => warnings.push(message),
-        16 => warnings.push("Есть и другие пропущенные элементы.".into()),
+        16 => warnings.push(tr!(catalog_additional_items_were_skipped).into()),
         _ => {}
     };
     let dir = match dir {
@@ -86,10 +86,7 @@ fn visit(
     for (index, item) in entries.enumerate() {
         cancel.check()?;
         if index >= 50_000 {
-            warn(format!(
-                "Показаны только первые 50 000 элементов в {}.",
-                dir.display()
-            ));
+            warn(tr!(catalog_showing_the_first_50_000, dir.display()));
             break;
         }
         let item = match item {
@@ -100,16 +97,16 @@ fn visit(
             }
         };
         let Ok(name) = item.file_name().into_string() else {
-            warn("Пропущено имя файла не в UTF-8.".into());
+            warn(tr!(catalog_skipped_a_file_name_with).into());
             continue;
         };
         if !filename(&name) {
-            warn("Пропущено некорректное имя файла.".into());
+            warn(tr!(catalog_skipped_an_invalid_file_name).into());
             continue;
         }
         let path = item.path();
         match path.symlink_metadata() {
-            Ok(meta) if is_link(&meta) => warn(format!("Пропущена ссылка «{name}».")),
+            Ok(meta) if is_link(&meta) => warn(tr!(catalog_skipped_link, [name])),
             Ok(meta) => {
                 if let Err(e) = inspect(&path, &name, &meta) {
                     cancel.check()?;
@@ -195,10 +192,10 @@ impl Vault {
             Picture::Screenshot(name) if filename(name) && is_image(name) => {
                 local_path(&self.instance()?, &format!("screenshots/{name}"))?
             }
-            _ => return Err("Некорректное имя скриншота.".into()),
+            _ => return Err(tr!(catalog_invalid_screenshot_name).into()),
         };
         if !path.is_file() {
-            return Err("Изображение не найдено.".into());
+            return Err(tr!(visuals_image_missing).into());
         }
         Ok(path)
     }
@@ -211,7 +208,7 @@ impl Vault {
                 self.instance()?;
                 let dir = self.backup_dir(*kind)?;
                 if !dir.is_dir() {
-                    return Err("Папка копий не найдена.".into());
+                    return Err(tr!(catalog_backups_folder_missing).into());
                 }
                 dir
             }
@@ -227,16 +224,16 @@ impl Vault {
         };
         let file = File::open(path)?;
         if file.metadata()?.len() > max_size {
-            return Err("Слишком большой файл изображения.".into());
+            return Err(tr!(visuals_image_file_too_large).into());
         }
         let mut data = Vec::new();
         file.take(max_size + 1).read_to_end(&mut data)?;
         if data.len() as u64 > max_size {
-            return Err("Слишком большой файл изображения.".into());
+            return Err(tr!(visuals_image_file_too_large).into());
         }
         let mut reader = ImageReader::new(Cursor::new(data)).with_guessed_format()?;
         if !matches!(reader.format(), Some(ImageFormat::Png | ImageFormat::Jpeg)) {
-            return Err("Не удалось распознать изображение.".into());
+            return Err(tr!(catalog_unrecognized_image).into());
         }
         let mut limits = Limits::default();
         limits.max_image_width = Some(max_edge);

@@ -455,3 +455,65 @@ fn live_resource_and_shader_metadata() {
         );
     }
 }
+
+#[test]
+fn curseforge_review_verifies_cached_bytes_and_preserves_provenance() {
+    use lolymc_core::modrinth::curseforge::{Mod, Release};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let entry = fabric();
+    let cancel = Cancel::default();
+    write_record(root, &entry).unwrap();
+    let mut writer = ZipWriter::new(Cursor::new(vec![]));
+    writer
+        .start_file("fabric.mod.json", SimpleFileOptions::default())
+        .unwrap();
+    writer
+        .write_all(br#"{"id":"sample","version":"1","name":"Sample"}"#)
+        .unwrap();
+    let bytes = writer.finish().unwrap().into_inner();
+    let checksum = crate::hash(&bytes);
+    let project=serde_json::from_value::<Mod>(json!({"id":88,"name":"Sample","gameId":432,"classId":6,
+        "isAvailable":true,"allowModDistribution":true,"downloadCount":9,"authors":[],"summary":"Description"}))
+        .unwrap().project().unwrap();
+    let release=serde_json::from_value::<Release>(json!({
+        "id":1500,"gameId":432,"modId":88,"fileDate":"2026-01-02","fileLength":bytes.len(),
+        "isAvailable":true,"fileName":"sample.jar","displayName":"Sample 1","releaseType":1,
+        "gameVersions":["1.21.1","Fabric"],"downloadUrl":"https://edge.forgecdn.net/files/1/500/sample.jar",
+        "hashes":[{"algo":1,"value":checksum}],"dependencies":[] })).unwrap();
+    let file = release
+        .select(&Target::from_entry(&entry).unwrap(), &project)
+        .unwrap();
+    let cached = root.join(&file.artifact.path);
+    fs::create_dir_all(cached.parent().unwrap()).unwrap();
+    fs::write(&cached, &bytes).unwrap();
+    assert!(crate::downloads::allowed(
+        &url::Url::parse(&file.artifact.url).unwrap()
+    ));
+    let config = tempfile::tempdir().unwrap();
+    fs::write(config.path().join("curseforge.key"), "test-only").unwrap();
+    let catalog = Catalog::new(Target::from_entry(&entry).unwrap(), cancel.clone())
+        .unwrap()
+        .curseforge(config.path())
+        .unwrap();
+    let plan = catalog
+        .resolve(file, None, &Inventory::default(), false)
+        .unwrap();
+    let preview = prepare(root, &entry, &plan, 0, &cancel, |_| {}).unwrap();
+    let dest = root.join("instances/one/mods/sample.jar");
+    assert!(!dest.exists());
+    preview.apply(&cancel).unwrap();
+    let saved = fs::read(&dest).unwrap();
+    assert_eq!(crate::hash(&saved), checksum);
+    let provenance =
+        fs::read_to_string(root.join("instances/one/.lolymc-content/state.json")).unwrap();
+    assert!(!provenance.contains("test-only"));
+    let inventory = content::scan(root, &entry, &cancel).unwrap();
+    assert_eq!(
+        inventory.files[0].origin,
+        Origin::CurseForge {
+            project: 88,
+            file: 1500
+        }
+    );
+}

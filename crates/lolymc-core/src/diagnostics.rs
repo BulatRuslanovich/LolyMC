@@ -151,6 +151,8 @@ impl Journal {
                     || lower.contains("error:")
                     || lower.starts_with("exception in thread ")
                     || lower.starts_with("caused by:")
+                    || lower.starts_with("launch error")
+                    || lower.starts_with("could not ")
                     || lower.starts_with("ошибка запуска")
                     || lower.starts_with("не удалось ")
                     || lower.starts_with("java exited with ")

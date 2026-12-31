@@ -28,12 +28,12 @@ pub(super) fn member<R: Read + Seek>(
         Err(e) => return Err(e.into()),
     };
     if !file.is_file() || file.is_symlink() || file.size() > limit {
-        return Err(format!("Недопустимый размер или тип файла {name}").into());
+        return Err(tr!(archive_invalid_size_or_file_type, [name]).into());
     }
     let mut data = Vec::new();
     file.take(limit + 1).read_to_end(&mut data)?;
     if data.len() as u64 > limit {
-        return Err(format!("Слишком большой файл {name}").into());
+        return Err(tr!(archive_file_too_large, [name]).into());
     }
     Ok(Some(data))
 }
@@ -57,11 +57,11 @@ pub(super) fn detect(path: &Path, name: &str) -> Result<Detection> {
         return Ok(Detection::Content(Some(Kind::Mod)));
     }
     if !Kind::ResourcePack.accepts(name) {
-        return Err(format!("Ожидается JAR или ZIP — {name}").into());
+        return Err(tr!(archive_expected_a_jar_or_zip, [name]).into());
     }
     let zip = ZipArchive::new(File::open(path)?)?;
     if zip.len() > 100_000 || zip.is_empty() {
-        return Err("Недопустимое количество файлов архива".into());
+        return Err(tr!(archive_invalid_archive_file_count).into());
     }
     let pack = zip.index_for_name("pack.mcmeta").is_some();
     let shaders = has_shaders(&zip)?;
@@ -93,7 +93,7 @@ impl Reader<'_> {
         self.cancel.check()?;
         self.count += 1;
         if depth > 4 || self.count > 128 || jar.len() > 100_000 {
-            return Err("Слишком много вложенных файлов мода".into());
+            return Err(tr!(archive_too_many_embedded_mod_files).into());
         }
         let mut formats = [
             (Loader::Quilt, "quilt.mod.json"),
@@ -130,16 +130,16 @@ impl Reader<'_> {
                 );
             }
             if self.mods.len() > 1024 || nested.len() > 128 {
-                return Err("Слишком много модов в одном JAR".into());
+                return Err(tr!(archive_too_many_mods_in_one).into());
             }
             for path in nested {
                 self.cancel.check()?;
                 if !safe_relative(&path) || !path.ends_with(".jar") {
-                    return Err("Недопустимый путь вложенного JAR".into());
+                    return Err(tr!(archive_invalid_embedded_jar_path).into());
                 }
                 let Some(data) = member(jar, &path, self.remaining.min(MAX_NESTED))? else {
                     self.warnings
-                        .push(format!("Не найден вложенный файл {path}"));
+                        .push(tr!(archive_missing_embedded_file, [path]));
                     continue;
                 };
                 self.remaining -= data.len() as u64;
@@ -149,7 +149,7 @@ impl Reader<'_> {
         }
         if depth == 0 {
             self.warnings
-                .push("Нет известного описания мода. Совместимость не проверена.".into())
+                .push(tr!(archive_unknown_mod_metadata_compatibility_unchecked).into())
         }
         Ok(())
     }
@@ -164,7 +164,7 @@ pub(super) fn inspect(
 ) -> Result<Metadata> {
     let mut zip = ZipArchive::new(File::open(path)?)?;
     if zip.len() > 100_000 || zip.is_empty() {
-        return Err("Недопустимое количество файлов архива".into());
+        return Err(tr!(archive_invalid_archive_file_count).into());
     }
     let mut info = Metadata::named(name);
     match kind {
@@ -185,12 +185,14 @@ pub(super) fn inspect(
             if let Some(data) = member(&mut zip, "pack.mcmeta", MAX_DESCRIPTOR)? {
                 info = read_pack(name, &data)?;
             } else {
-                info.warnings.push("В корне ZIP нет pack.mcmeta".into())
+                info.warnings
+                    .push(tr!(archive_missing_pack_mcmeta_at_zip).into())
             }
         }
         Kind::ShaderPack => {
             if !has_shaders(&zip)? {
-                info.warnings.push("В корне ZIP нет файлов шейдеров".into());
+                info.warnings
+                    .push(tr!(archive_missing_shader_files_at_zip).into());
             }
         }
     }

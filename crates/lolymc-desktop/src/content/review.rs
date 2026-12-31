@@ -2,7 +2,7 @@
 use super::{Action, Msg, button, size};
 use crate::{
     Page,
-    ui::{LILAC, MUTED, PANEL, action, bold, note},
+    ui::{action, bold, colors, note},
 };
 use iced::{
     Element, Fill, border, color,
@@ -48,26 +48,27 @@ fn message(control: Control) -> Msg {
 
 fn pages(offset: usize, total: usize, control: fn(usize) -> Control) -> Element<'static, Msg> {
     let mut bar = row![
-        text(format!(
-            "{}–{} из {total}",
+        text(tr!(
+            content_of,
+            [total],
             offset + 1,
             (offset + PAGE).min(total)
         ))
         .size(14)
-        .color(MUTED)
+        .color(colors().muted)
     ]
     .spacing(8)
     .align_y(iced::Alignment::Center);
     if offset > 0 {
         bar = bar.push(button(
-            "Назад",
+            tr!(content_back),
             Action::Preview(control(offset.saturating_sub(PAGE))),
             false,
         ));
     }
     if offset + PAGE < total {
         bar = bar.push(button(
-            "Далее",
+            tr!(content_next),
             Action::Preview(control(offset + PAGE)),
             false,
         ));
@@ -116,16 +117,16 @@ impl Edit {
         match (&self.before, &self.after) {
             (Some(old), Some(new)) if old.sha256 == new.sha256 => {
                 if new.path.strip_suffix(".disabled") == Some(&old.path) {
-                    "Отключить"
+                    tr!(content_disable)
                 } else if old.path.strip_suffix(".disabled") == Some(&new.path) {
-                    "Включить"
+                    tr!(content_enable)
                 } else {
-                    "Заменить"
+                    tr!(content_replace)
                 }
             }
-            (Some(_), Some(_)) => "Заменить",
-            (Some(_), None) => "Убрать",
-            _ => "Добавить",
+            (Some(_), Some(_)) => tr!(content_replace),
+            (Some(_), None) => tr!(content_remove),
+            _ => tr!(content_add),
         }
     }
 
@@ -139,7 +140,7 @@ impl Edit {
         }
         if self.modified() {
             card = card.push(
-                text("Файл изменён вручную")
+                text(tr!(content_file_edited_manually))
                     .size(14)
                     .color(color!(0xff9999)),
             );
@@ -147,34 +148,38 @@ impl Edit {
         container(card)
             .width(Fill)
             .padding(14)
-            .style(|_| container::background(PANEL).border(border::rounded(12)))
+            .style(|_| container::background(colors().panel).border(border::rounded(12)))
             .into()
     }
 }
 
 fn file(change: &Change, old: bool, hashes: bool) -> Element<'_, Msg> {
-    let label = if old { "Было" } else { "Станет" };
+    let label = if old {
+        tr!(content_before)
+    } else {
+        tr!(content_after)
+    };
     let mut card = column![
         text(format!("{label}   ·   {}", change.path)).color(if old {
             color!(0xffce98)
         } else {
-            LILAC
+            colors().accent
         }),
         text(format!(
             "{}   ·   {}   ·   {}",
             provider(&change.origin),
-            change.version.as_deref().unwrap_or("Без версии"),
+            change.version.as_deref().unwrap_or(tr!(content_no_version)),
             size(change.size)
         ))
         .size(14)
-        .color(MUTED),
+        .color(colors().muted),
     ]
     .spacing(3);
     if hashes {
         card = card.push(
             text(format!("SHA-256   {}", change.sha256))
                 .size(13)
-                .color(MUTED),
+                .color(colors().muted),
         );
     }
     card.into()
@@ -227,12 +232,14 @@ impl Review {
             .map(|file| file.size)
             .sum();
         let mut page = column![
-            bold("Проверьте изменения", 21),
-            text(format!("Изменений — {total}    ·    Для записи — {}", size(bytes))),
-            note("При запуске игры моды выполняют сторонний код. Устанавливайте файлы только из доверенных источников."),
-            checkbox(self.hashes).label("Показать контрольные суммы SHA-256")
+            bold(tr!(content_review_changes), 21),
+            text(tr!(content_changes_space_needed, [total], size(bytes))),
+            note(tr!(content_mods_run_third_party_code)),
+            checkbox(self.hashes)
+                .label(tr!(content_show_sha_256_checksums))
                 .on_toggle(|v| message(Control::Hashes(v))),
-        ].spacing(12);
+        ]
+        .spacing(12);
 
         if total > PAGE {
             page = page.push(pages(self.files, total, Control::Files));
@@ -242,7 +249,7 @@ impl Review {
         }
 
         if !plan.issues.is_empty() {
-            page = page.push(bold("Проверка совместимости", 18));
+            page = page.push(bold(tr!(content_compatibility_check), 18));
             if plan.issues.len() > PAGE {
                 page = page.push(pages(self.issues, plan.issues.len(), Control::Issues));
             }
@@ -250,7 +257,7 @@ impl Review {
                 let color = match issue.severity {
                     Severity::Error => color!(0xff9999),
                     Severity::Warning => color!(0xffcc88),
-                    Severity::Info => MUTED,
+                    Severity::Info => colors().muted,
                 };
                 page = page.push(
                     column![
@@ -263,35 +270,35 @@ impl Review {
         }
         if self.errors > 0 {
             page = page.push(
-                text(format!(
-                    "Ошибок совместимости — {}. Игра может не запуститься.",
-                    self.errors
-                ))
-                .color(color!(0xff9999)),
+                text(tr!(content_compatibility_errors_the_game_may, self.errors))
+                    .color(color!(0xff9999)),
             );
         }
         if self.modified > 0 {
-            page = page.push(text(format!(
-                "Изменённых вручную файлов — {}. Для восстановления сохранится только последняя операция.", self.modified
-            )).color(color!(0xffce98)));
+            page = page.push(
+                text(tr!(content_manually_edited_files_only_the, self.modified))
+                    .color(color!(0xffce98)),
+            );
         }
         if self.risk() {
             page = page.push(
                 checkbox(self.acknowledged)
-                    .label("Применить изменения с учётом предупреждений")
+                    .label(tr!(content_apply_changes_despite_warnings))
                     .on_toggle(|v| message(Control::Acknowledge(v))),
             );
         }
         let mut actions = row![].spacing(10);
         if busy {
-            page = page.push(note(
-                "Завершите текущую операцию перед применением изменений.",
+            page = page.push(note(tr!(content_finish_the_current_operation_before)));
+            actions = actions.push(action(
+                tr!(content_activity),
+                Msg::Go(Page::Activity),
+                false,
             ));
-            actions = actions.push(action("Активность", Msg::Go(Page::Activity), false));
         } else if self.confirmed() {
-            actions = actions.push(button("Применить", Action::Confirm, true));
+            actions = actions.push(button(tr!(content_apply), Action::Confirm, true));
         }
-        page.push(actions.push(button("Отмена", Action::Cancel, false)))
+        page.push(actions.push(button(tr!(content_cancel), Action::Cancel, false)))
             .into()
     }
 }

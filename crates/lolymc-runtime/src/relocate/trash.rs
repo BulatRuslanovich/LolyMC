@@ -16,31 +16,33 @@ use std::{
 };
 
 const LIMIT: u64 = 1024 * 1024;
-const INVALID: &str = "Повреждена запись о перемещении сборки.";
+fn invalid_message() -> &'static str {
+    tr!(trash_corrupt_instance_move_record)
+}
 const INDEX: &str = ".lolymc-trash-index";
 
 pub(super) fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let meta = path.symlink_metadata()?;
     if !meta.is_file() || is_link(&meta) || meta.len() > LIMIT {
-        return Err(INVALID.into());
+        return Err(invalid_message().into());
     }
     let mut bytes = Vec::new();
     fs::File::open(path)?
         .take(LIMIT + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > LIMIT {
-        return Err(INVALID.into());
+        return Err(invalid_message().into());
     }
     Ok(serde_json::from_slice(&bytes)?)
 }
 
 pub(super) fn write<T: Serialize>(path: &Path, record: &T) -> Result<()> {
     if path.try_exists()? {
-        return Err("Обнаружена незавершённая операция. Перезапустите LolyMC.".into());
+        return Err(tr!(trash_unfinished_operation_detected_restart_lolymc).into());
     }
     let bytes = serde_json::to_vec(record)?;
     if bytes.len() as u64 > LIMIT {
-        return Err("Запись о перемещении сборки слишком велика.".into());
+        return Err(tr!(trash_instance_move_record_too_large).into());
     }
     storage::atomic_write(path, &bytes)
 }
@@ -114,7 +116,7 @@ impl Ticket {
             || !self.root.is_absolute()
             || (!self.entry.root.trim().is_empty() && Path::new(&self.entry.root) != self.root)
         {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
         Ok(())
     }
@@ -141,7 +143,7 @@ impl Ticket {
         let mut recorded: Self = read(&self.index(config)?)?;
         recorded.resolve(default_root)?;
         if *self != recorded {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
         Ok(())
     }
@@ -171,7 +173,7 @@ impl Catalog {
                 let mut ticket: Ticket = read(&path)?;
                 ticket.resolve(default_root)?;
                 if ticket.index(config)? != path {
-                    return Err(INVALID.into());
+                    return Err(invalid_message().into());
                 }
                 Ok(ticket)
             };

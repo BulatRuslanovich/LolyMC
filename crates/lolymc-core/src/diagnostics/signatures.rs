@@ -114,6 +114,8 @@ pub(super) fn classify(line: &str) -> (&'static str, Option<Issue>) {
             ("crash report saved", "Crash report saved"),
             ("file checks passed", "File checks passed"),
             ("java exited with", "JVM exited unsuccessfully"),
+            ("launch error", "Launch failed"),
+            ("game closed", "Game exited"),
             ("ошибка запуска", "Launch failed"),
             ("игра завершена", "Game exited"),
             ("stopping!", "Stopping game"),

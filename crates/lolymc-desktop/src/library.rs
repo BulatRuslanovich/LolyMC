@@ -138,7 +138,9 @@ impl App {
     }
     pub fn apply_motion(&self) {
         crate::control::enable_motion(
-            !self.data.reduced_motion && !lolymc_runtime::visuals::reduced_motion(),
+            !self.system_reduced_motion
+                && !self.data.reduced_motion
+                && !lolymc_runtime::visuals::reduced_motion(),
         );
     }
     pub fn screen(&self) -> Screen {
@@ -371,4 +373,40 @@ mod tests {
         loading.show(3);
         assert!(loading.visible);
     }
+}
+
+#[test]
+#[ignore = "release microbenchmark, run with --release --ignored --nocapture"]
+fn profile_library() {
+    use crate::{Entry, Library};
+    use std::{hint::black_box, time::Instant};
+    let mut app = App::empty(Library::new(String::new()));
+    app.demo = true;
+    app.data.instances = (0..500)
+        .map(|id| Entry::new(id.to_string(), format!("Valley {id}"), "1.21".into()))
+        .collect();
+    app.reindex();
+    let mut measure = |name: &str, count: u32, work: fn(&mut App)| {
+        let now = Instant::now();
+        for _ in 0..count {
+            work(black_box(&mut app));
+        }
+        eprintln!(
+            "{name} {:?} per call ({count} iterations)",
+            now.elapsed() / count
+        );
+    };
+    measure("visible_entries", 1_000_000, |app| {
+        black_box(app.visible_entries());
+    });
+    measure("filter", 10_000, |app| {
+        app.query = "valley 1".into();
+        app.refilter();
+    });
+    measure("task progress", 20_000, |app| {
+        app.report(lolymc_runtime::launch::Progress::Assets(3, 10));
+    });
+    measure("view construction without drawing", 1000, |app| {
+        black_box(app.view());
+    });
 }

@@ -46,15 +46,22 @@ pub enum Tint {
 impl Glyph {
     pub fn draw(self, tint: Tint, edge: u32) -> iced::widget::Image {
         use Glyph::*;
-        static SYMBOLS: LazyLock<Vec<[Handle; 3]>> = LazyLock::new(|| {
+        static SYMBOLS: LazyLock<Vec<[Handle; 5]>> = LazyLock::new(|| {
             [
                 Library, Catalog, Activity, Import, Packs, Trash, Settings, Plus, Search, Star,
                 Grid, List, Play, Refresh, Arrow, Down, Check, World, Log, Close,
             ]
-            .map(|symbol| [0xb2afc5, 0xd3beff, 0x211532].map(|color| symbol.render(color)))
+            .map(|symbol| {
+                [0xb2afc5, 0xd3beff, 0x211532, 0x80e6ce, 0xffde74].map(|color| symbol.render(color))
+            })
             .into()
         });
-        image(SYMBOLS[self as usize][tint as usize].clone())
+        let index = match (tint, crate::ui::palette::index()) {
+            (Tint::Accent, 1) => 3,
+            (Tint::Accent, 2) => 4,
+            _ => tint as usize,
+        };
+        image(SYMBOLS[self as usize][index].clone())
             .width(edge)
             .height(edge)
     }

@@ -113,7 +113,7 @@ fn cycles(edges: &[Vec<usize>], nodes: &[(&Item, &Mod)], issues: &mut Vec<Issue>
                         nodes[to].0,
                         Severity::Warning,
                         Code::Cycle,
-                        format!("Циклическая зависимость — {names}"),
+                        tr!(check_circular_dependency, [names]),
                     ))
                 }
                 _ => {}
@@ -154,10 +154,7 @@ pub fn analyze(entry: &Entry, files: &[Item]) -> Vec<Issue> {
                 file,
                 Warning,
                 Code::Modified,
-                format!(
-                    "{} изменён вручную. Автоматическая замена недоступна.",
-                    file.path
-                ),
+                tr!(check_was_edited_manually_automatic_replacement, file.path),
             ))
         }
         for warning in &file.metadata.warnings {
@@ -177,8 +174,8 @@ pub fn analyze(entry: &Entry, files: &[Item]) -> Vec<Issue> {
                     file,
                     Error,
                     Code::Loader,
-                    format!(
-                        "{} рассчитан на {}. В сборке выбран {}.",
+                    tr!(
+                        check_is_for_this_instance_uses,
                         info.name,
                         info.loader,
                         loader
@@ -193,7 +190,7 @@ pub fn analyze(entry: &Entry, files: &[Item]) -> Vec<Issue> {
                         file,
                         Warning,
                         Code::ServerOnly,
-                        format!("{} предназначен для сервера", info.name),
+                        tr!(check_is_for_servers, info.name),
                     ))
                 }
                 continue;
@@ -210,7 +207,7 @@ pub fn analyze(entry: &Entry, files: &[Item]) -> Vec<Issue> {
                 file,
                 Error,
                 Code::Duplicate,
-                format!("Одинаковый ID {} в {} и {}", info.id, other, file.path),
+                tr!(check_duplicate_id_in_and, info.id, other, file.path),
             ))
         }
         index.entry(&info.id).or_default().push(Provider {
@@ -270,12 +267,12 @@ pub fn analyze(entry: &Entry, files: &[Item]) -> Vec<Issue> {
                         .iter()
                         .map(describe)
                         .collect::<Vec<_>>()
-                        .join(" или ");
+                        .join(tr!(content_or));
                     issues.push(Issue::new(
                         file,
                         severity,
                         Code::Conflict,
-                        format!("{} конфликтует с {target}", info.name),
+                        tr!(check_conflicts_with, [target], info.name),
                     ))
                 } else if !optional && let Some(other) = other {
                     edges[node].push(other)
@@ -287,7 +284,7 @@ pub fn analyze(entry: &Entry, files: &[Item]) -> Vec<Issue> {
                 .iter()
                 .map(describe)
                 .collect::<Vec<_>>()
-                .join(" или ");
+                .join(tr!(content_or));
             let (severity, code, message) = if uncertain {
                 if dep.alternatives.iter().all(|d| d.id == "java") {
                     continue;
@@ -295,7 +292,7 @@ pub fn analyze(entry: &Entry, files: &[Item]) -> Vec<Issue> {
                 (
                     Info,
                     Code::Uncertain,
-                    format!("{} — проверьте версию {target}", info.name),
+                    tr!(check_check_the_version_of, [target], info.name),
                 )
             } else if negative {
                 continue;
@@ -304,26 +301,26 @@ pub fn analyze(entry: &Entry, files: &[Item]) -> Vec<Issue> {
                     (
                         Warning,
                         Code::Version,
-                        format!("{} — проверьте необязательный мод {target}", info.name),
+                        tr!(check_check_optional_mod, [target], info.name),
                     )
                 } else {
                     (
                         Info,
                         Code::Optional,
-                        format!("{} — необязательный мод {target} отсутствует", info.name),
+                        tr!(check_optional_mod_missing, [target], info.name),
                     )
                 }
             } else if available {
                 (
                     Error,
                     Code::Version,
-                    format!("{} требует другую версию — {target}", info.name),
+                    tr!(check_requires_another_version, [target], info.name),
                 )
             } else {
                 (
                     Error,
                     Code::Missing,
-                    format!("{} требует {target}", info.name),
+                    tr!(check_requires, [target], info.name),
                 )
             };
             issues.push(Issue::new(file, severity, code, message))

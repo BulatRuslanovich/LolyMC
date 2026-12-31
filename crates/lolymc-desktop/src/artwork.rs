@@ -1,9 +1,6 @@
 //! Draw proportional covers with an explicit clip. tiny-skia 0.14 ignores
 //! raster border_radius, so mask the four outside corners in a second layer.
-use crate::{
-    Msg, art, control,
-    ui::{BASE, PANEL},
-};
+use crate::{Msg, art, control, ui::colors};
 use iced::{
     Color, Element, Event, Fill, Length, Rectangle, Renderer, Size, Theme,
     advanced::{
@@ -202,7 +199,11 @@ impl Widget<Msg, Theme, Renderer> for Picture {
             )
         });
         let tile = matches!(self.height, 1..=120);
-        let (radius, matte) = if tile { (8., PANEL) } else { (16., BASE) };
+        let (radius, matte) = if tile {
+            (8., colors().panel)
+        } else {
+            (16., colors().base)
+        };
         // The inner edge of this border is exactly the rounded artwork rect.
         r.with_layer(clip, |r| {
             r.fill_quad(

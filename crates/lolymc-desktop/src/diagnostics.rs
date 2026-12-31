@@ -94,9 +94,9 @@ impl State {
                 self.message = match result {
                     Ok(path) => {
                         self.review = None;
-                        format!("Журнал сохранён в {}", path.display())
+                        tr!(diagnostics_log_saved_to, path.display())
                     }
-                    Err(e) => format!("Не удалось сохранить журнал. Выберите новый файл .txt. {e}"),
+                    Err(e) => tr!(diagnostics_could_not_save_log_choose, [e]),
                 };
             }
             _ if self.loading || self.saving => {}
@@ -116,8 +116,8 @@ impl State {
                     async move {
                         let name = crate::dates::log_name();
                         rfd::AsyncFileDialog::new()
-                            .set_title("Сохранить очищенный журнал в новый файл")
-                            .add_filter("Текст", &["txt"])
+                            .set_title(tr!(diagnostics_save_sanitized_log_to_a))
+                            .add_filter(tr!(diagnostics_text), &["txt"])
                             .set_file_name(name)
                             .save_file()
                             .await
@@ -194,8 +194,8 @@ impl App {
         // preflight failures too, even if a JVM never wrote a single log line.
         if self.same_target()
             && (!self.logs.is_empty()
-                || self.status.starts_with("Ошибка запуска")
-                || self.status.starts_with("Не удалось "))
+                || self.status.starts_with(tr!(diagnostics_launch_error))
+                || self.status.starts_with(tr!(diagnostics_could_not)))
         {
             console.extend(self.logs.iter().cloned());
             if !self.status.is_empty() {

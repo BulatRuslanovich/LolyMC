@@ -22,7 +22,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const CHANGED: &str = "Состав или настройки сборки изменились. Проверьте копию заново.";
+fn changed_message() -> &'static str {
+    tr!(transfer_instance_contents_or_settings_changed)
+}
 
 #[derive(Debug)]
 enum Source {
@@ -66,13 +68,11 @@ pub enum Outcome {
 fn lock(dir: &Path) -> Result<File> {
     foreign::check_dir(dir)?;
     let guard = exclusive(&local_path(dir, ".lolymc.lock")?)
-        .map_err(|e| format!("Сборка занята. Завершите игру или текущую операцию. {e}"))?;
+        .map_err(|e| tr!(content_instance_busy_close_the_game, [e]))?;
     if local_path(dir, ".lolymc-content/journal.json")?.try_exists()?
         || local_path(dir, ".lolymc-mods-restore")?.try_exists()?
     {
-        return Err(
-            "Сначала откройте «Моды и ресурсы», чтобы восстановить прерванную операцию.".into(),
-        );
+        return Err(tr!(transfer_open_mods_and_resources_first).into());
     }
     Ok(guard)
 }
@@ -86,7 +86,7 @@ fn records(directory: &Path, cancel: &Cancel) -> Result<[Option<Checksum>; 2]> {
             return Ok(None);
         }
         if !path.is_file() {
-            return Err(CHANGED.into());
+            return Err(changed_message().into());
         }
         Ok(Some(sha256(&path, cancel)?))
     };
@@ -126,15 +126,15 @@ impl Plan {
         target.version = game.to_owned();
         target.loader = loader;
         target.validate()?;
-        let name = format!(
-            "{} — копия",
+        let name = tr!(
+            transfer_copy,
             entry.name.chars().take(72).collect::<String>().trim_end()
         );
         let inventory = Inventory::game(&directory, Mode::Clone, cancel)?;
         let records = records(&directory, cancel)?;
-        let mut notes = vec!["Копия сохранит миры, моды, скриншоты и настройки. История откатов, кэш и журналы останутся у исходной сборки.".into()];
+        let mut notes = vec![tr!(transfer_the_copy_includes_worlds_mods).into()];
         if entry.version != target.version || entry.loader != target.loader {
-            notes.push("Открытие мира с другой версией игры или набором модов может необратимо изменить его. Проверьте копию перед игрой.".into());
+            notes.push(tr!(transfer_opening_a_world_in_a_alt).into());
         }
         let mut plan = Self {
             source: Source::Local {
@@ -181,12 +181,12 @@ impl Plan {
             match visuals::foreign_cover(&metadata.parent, description.icon.as_deref()) {
                 Ok(data) => data,
                 Err(err) => {
-                    notes.push(format!("Обложка пропущена. {err}"));
+                    notes.push(tr!(transfer_skipped_cover, [err]));
                     None
                 }
             }
         } else {
-            notes.push("Будут скопированы только миры и скриншоты. Сохраните исходники перед открытием мира в более новой версии Minecraft.".into());
+            notes.push(tr!(transfer_only_worlds_and_screenshots_will).into());
             None
         };
         let mut plan = Self {
@@ -228,8 +228,8 @@ impl Plan {
         for file in &mut found.files {
             if self.disable.contains(&file.path) {
                 if !names.insert(format!("{}.disabled", file.path).to_lowercase()) {
-                    self.notes.push(format!(
-                        "Уже существует {}.disabled. Переименуйте дубликаты перед отключением.",
+                    self.notes.push(tr!(
+                        transfer_disabled_already_exists_rename_duplicates,
                         file.path
                     ));
                     self.disable.remove(&file.path);
@@ -308,7 +308,7 @@ impl Plan {
                 if self.directory != instance_dir(root, entry)?
                     || *before != records(&self.directory, cancel)?
                 {
-                    return Err(CHANGED.into());
+                    return Err(changed_message().into());
                 }
             }
             Source::Foreign(original) => {
@@ -318,7 +318,7 @@ impl Plan {
                         && visuals::foreign_cover(&metadata.parent, description.icon.as_deref())?
                             != self.cover)
                 {
-                    return Err(CHANGED.into());
+                    return Err(changed_message().into());
                 }
             }
         }
@@ -338,7 +338,7 @@ impl Plan {
                 Some(file.size),
                 cancel,
             )? {
-                return Err(CHANGED.into());
+                return Err(changed_message().into());
             }
             let name = if disable && self.disable.contains(path) {
                 let name = format!("{path}.disabled");
@@ -353,7 +353,7 @@ impl Plan {
             .files()
             .any(|(path, _)| Kind::parse(path).is_some() && !self.managed.contains_key(path))
         {
-            return Err(CHANGED.into());
+            return Err(changed_message().into());
         }
         if let Some(cover) = &self.cover {
             atomic_write(&local_path(dir, ".lolymc-cover.png")?, cover)?;
@@ -385,14 +385,14 @@ impl Plan {
             target.root = storage::path_string(root)?;
             target.validate()?;
         } else if self.count() == 0 {
-            return Err("В этой сборке нет миров или скриншотов для переноса.".into());
+            return Err(tr!(transfer_this_instance_has_no_worlds).into());
         }
         if !root.is_absolute()
             || root
                 .components()
                 .any(|part| part == std::path::Component::ParentDir)
         {
-            return Err("Выберите абсолютный путь к папке назначения.".into());
+            return Err(tr!(transfer_choose_an_absolute_destination_path).into());
         }
         // Reject even an as-yet nonexistent subfolder below the source before
         // creating directories or a write probe, including via a symlink.
@@ -403,10 +403,12 @@ impl Plan {
         .canonicalize()?;
         let mut ancestor = root;
         while !ancestor.try_exists()? {
-            ancestor = ancestor.parent().ok_or("Недоступна папка назначения.")?;
+            ancestor = ancestor
+                .parent()
+                .ok_or(tr!(transfer_destination_folder_unavailable))?;
         }
         if ancestor.canonicalize()?.starts_with(&original) {
-            return Err("Папка назначения не может находиться в исходной сборке.".into());
+            return Err(tr!(transfer_destination_cannot_be_inside_the).into());
         }
         storage::ensure_root(root)?;
         let (parent, dest) = if let Some(target) = &entry {
@@ -415,10 +417,10 @@ impl Plan {
             (root.to_owned(), root.join(format!("LolyMC-{}", new_id())))
         };
         if parent.try_exists()? && parent.canonicalize()?.starts_with(&original) {
-            return Err("Папка назначения не может находиться в исходной сборке.".into());
+            return Err(tr!(transfer_destination_cannot_be_inside_the).into());
         }
         if dest.try_exists()? {
-            return Err("Папка назначения уже существует. Проверьте сборку заново.".into());
+            return Err(tr!(transfer_destination_already_exists_check_the).into());
         }
         fs::create_dir_all(&parent)?;
         check_capacity(
@@ -444,7 +446,7 @@ impl Plan {
         for (path, checksum) in &self.settings {
             cancel.check()?;
             if !matches_file(&local_path(&dir, path)?, checksum, None, cancel)? {
-                return Err(CHANGED.into());
+                return Err(changed_message().into());
             }
         }
         self.confirm_source(cancel)?;

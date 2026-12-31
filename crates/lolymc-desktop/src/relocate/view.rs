@@ -2,7 +2,7 @@ use super::{Action, State};
 use crate::{
     App, Msg, Page,
     installer::size,
-    ui::{LILAC, MUTED, PANEL, action, bold, note},
+    ui::{action, bold, colors, note},
 };
 use iced::{
     Alignment, Element, Fill, border, color,
@@ -16,7 +16,7 @@ fn card<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
     container(content)
         .width(Fill)
         .padding(18)
-        .style(|_| container::background(PANEL).border(border::rounded(14)))
+        .style(|_| container::background(colors().panel).border(border::rounded(14)))
         .into()
 }
 
@@ -25,7 +25,7 @@ fn control(label: &str, message: Action, accent: bool) -> Element<'_, Msg> {
 }
 
 fn metric(label: &str, value: String) -> Element<'_, Msg> {
-    column![note(label), text(value).size(21).color(LILAC)]
+    column![note(label), text(value).size(21).color(colors().accent)]
         .spacing(4)
         .width(Fill)
         .into()
@@ -38,11 +38,15 @@ impl State {
             return space::vertical().height(0).into();
         }
         row![
-            text(format!("Страница {} из {pages}", self.page + 1))
-                .color(MUTED)
+            text(tr!(relocate_page_of, [pages], self.page + 1))
+                .color(colors().muted)
                 .width(Fill),
-            (self.page > 0).then(|| control("Назад", Action::Page(self.page - 1), false)),
-            (self.page + 1 < pages).then(|| control("Дальше", Action::Page(self.page + 1), false)),
+            (self.page > 0).then(|| control(tr!(content_back), Action::Page(self.page - 1), false)),
+            (self.page + 1 < pages).then(|| control(
+                tr!(diagnostics_next),
+                Action::Page(self.page + 1),
+                false
+            )),
         ]
         .align_y(Alignment::Center)
         .spacing(10)
@@ -51,12 +55,12 @@ impl State {
 
     fn items(&self) -> Element<'_, Msg> {
         let catalog = &self.catalog;
-        let mut body = column![note("Сборки остаются на прежних дисках вместе с мирами и резервными копиями. Срок хранения не ограничен.")].spacing(12);
+        let mut body = column![note(tr!(relocate_instances_stay_on_their_original))].spacing(12);
         if catalog.items.is_empty() && catalog.warnings.is_empty() && self.error.is_empty() {
             return crate::ui::empty(
                 crate::ui::Motif::Parcel,
-                "Корзина пуста",
-                "Сюда попадают сборки, убранные из библиотеки. Их можно восстановить вместе с мирами и резервными копиями.",
+                tr!(relocate_trash_is_empty),
+                tr!(relocate_instances_removed_from_the_library),
             );
         }
         let total = catalog
@@ -67,8 +71,8 @@ impl State {
             body = body
                 .push(
                     row![
-                        metric("Сборки", catalog.items.len().to_string()),
-                        metric("Занято на дисках", size(total))
+                        metric(tr!(relocate_instances), catalog.items.len().to_string()),
+                        metric(tr!(relocate_disk_usage), size(total))
                     ]
                     .spacing(12),
                 )
@@ -86,20 +90,24 @@ impl State {
                 column![
                     row![
                         bold(&item.name, 19).width(Fill),
-                        text(size(ticket.bytes())).color(LILAC),
+                        text(size(ticket.bytes())).color(colors().accent),
                     ]
                     .align_y(Alignment::Center)
                     .spacing(12),
-                    text(format!(
-                        "Minecraft {}    ·    Миров {}    ·    {}",
+                    text(tr!(
+                        relocate_minecraft_worlds,
                         item.version,
                         ticket.save_count(),
                         crate::dates::trash(ticket.timestamp())
                     ))
                     .size(14)
-                    .color(MUTED),
+                    .color(colors().muted),
                     text(ticket.directory().display().to_string()).size(14),
-                    control("Посмотреть и восстановить", Action::Inspect(index), true),
+                    control(
+                        tr!(relocate_review_and_restore),
+                        Action::Inspect(index),
+                        true
+                    ),
                 ]
                 .spacing(10),
             ));
@@ -118,36 +126,36 @@ impl State {
         let mut info = column![
             row![
                 bold(&entry.name, 21).width(Fill),
-                text(format!("Minecraft {}", entry.version)).color(MUTED)
+                text(format!("Minecraft {}", entry.version)).color(colors().muted)
             ]
             .align_y(Alignment::Center)
             .spacing(8),
             text(location.display().to_string()).size(15),
             row![
-                metric("Всего", size(preview.bytes())),
+                metric(tr!(relocate_total), size(preview.bytes())),
                 metric(
-                    "Миры",
+                    tr!(relocate_worlds),
                     format!("{}  ·  {}", worlds.len(), size(world_bytes))
                 ),
-                metric("Резервные копии", size(preview.backup_bytes())),
+                metric(tr!(relocate_backups), size(preview.backup_bytes())),
             ]
             .spacing(10),
         ]
         .spacing(14);
         if let Some(time) = preview.discarded_at() {
             info = info.push(
-                text(format!("В корзине с {}", crate::dates::trash(time)))
+                text(tr!(relocate_in_trash_since, crate::dates::trash(time)))
                     .size(14)
-                    .color(MUTED),
+                    .color(colors().muted),
             );
         }
         let mut body = column![card(info)].spacing(12);
         if worlds.is_empty() {
-            return body.push(note("В папке saves нет миров.")).into();
+            return body.push(note(tr!(relocate_no_worlds_in_the_saves))).into();
         }
-        body = body.push(bold("Сохранённые миры", 18)).push(
+        body = body.push(bold(tr!(relocate_saved_worlds), 18)).push(
             text(location.join("saves").display().to_string())
-                .color(MUTED)
+                .color(colors().muted)
                 .size(14),
         );
         let mut saves = column![].spacing(10);
@@ -155,7 +163,7 @@ impl State {
             saves = saves.push(
                 row![
                     text(&world.name).width(Fill),
-                    text(size(world.bytes)).color(LILAC),
+                    text(size(world.bytes)).color(colors().accent),
                 ]
                 .spacing(12),
             );
@@ -167,42 +175,46 @@ impl State {
         let id = &preview.entry().id;
         let Some(op) = &self.pending else {
             return column![
-                bold("Переместить на другой диск или в другую папку",18),
-                note("Выберите папку данных LolyMC. В ней появятся сборка и её резервные копии. Для копирования потребуется место под весь объём."),
-                control("Выбрать папку",Action::Choose,true),
+                bold(tr!(relocate_move_to_another_drive_or), 18),
+                note(tr!(relocate_choose_a_lolymc_data_folder)),
+                control(tr!(packs_choose_folder), Action::Choose, true),
                 space::vertical().height(4),
-                bold("Убрать из библиотеки",18),
-                note("Сборку можно вернуть из корзины вместе с мирами, модами и настройками запуска."),
-                control("В корзину…",Action::AskTrash,false),
-            ].spacing(10).into();
+                bold(tr!(relocate_remove_from_library), 18),
+                note(tr!(relocate_restore_the_instance_from_trash)),
+                control(tr!(relocate_move_to_trash), Action::AskTrash, false),
+            ]
+            .spacing(10)
+            .into();
         };
         let (heading, detail, location, label) = match op {
             Operation::Move(root) => (
-                "Переместить сборку?",
-                "Проверим копию каждого файла перед переключением папки. Общие библиотеки, Java и ресурсы останутся на прежнем диске. Для первого запуска могут потребоваться загрузки.",
+                tr!(relocate_move_instance),
+                tr!(relocate_every_file_will_be_verified),
                 root.join("instances").join(id),
-                "Переместить",
+                tr!(relocate_move),
             ),
             Operation::Trash => (
-                "Переместить сборку в корзину?",
-                "Сборка исчезнет из библиотеки. Все файлы сохранятся на этом диске, место не освободится.",
+                tr!(relocate_move_instance_to_trash),
+                tr!(relocate_the_instance_will_disappear_from),
                 preview.root().join(".lolymc-trash"),
-                "Переместить в корзину",
+                tr!(relocate_move_to_trash_alt),
             ),
             Operation::Restore => (
-                "Вернуть сборку в библиотеку?",
-                "Сборка и резервные копии вернутся на прежнее место. Если папка уже занята, восстановление остановится.",
+                tr!(relocate_restore_instance_to_library),
+                tr!(relocate_the_instance_and_backups_will),
                 preview.root().join("instances").join(id),
-                "Восстановить",
+                tr!(relocate_restore),
             ),
         };
         column![
             bold(heading, 20),
-            text(location.display().to_string()).size(15).color(LILAC),
+            text(location.display().to_string())
+                .size(15)
+                .color(colors().accent),
             note(detail),
             row![
                 control(label, Action::Confirm, true),
-                control("Отмена", Action::Dismiss, false)
+                control(tr!(content_cancel), Action::Dismiss, false)
             ]
             .spacing(10)
         ]
@@ -215,30 +227,33 @@ impl App {
     pub fn relocate_view(&self) -> Element<'_, Msg> {
         let state = &self.relocate;
         let title = if state.trash {
-            "Корзина"
+            tr!(relocate_trash)
         } else {
-            "Хранилище сборки"
+            tr!(relocate_instance_storage)
         };
         let mut header = row![bold(title, 28).width(Fill)]
             .align_y(Alignment::Center)
             .spacing(10);
         if state.active.is_none() {
             let back = if state.trash && state.preview.is_some() {
-                action("К корзине", Msg::StartRelocate(true), false)
+                action(tr!(relocate_back_to_trash), Msg::StartRelocate(true), false)
             } else if state.trash || !state.success.is_empty() || self.current().is_none() {
-                action("В библиотеку", Msg::Go(Page::Library), false)
+                action(tr!(relocate_library), Msg::Go(Page::Library), false)
             } else {
-                action("К сборке", Msg::Go(Page::Details), false)
+                action(tr!(content_instance), Msg::Go(Page::Details), false)
             };
             header = header
                 .push(
                     (!state.trash && state.success.is_empty())
-                        .then(|| action("Корзина", Msg::StartRelocate(true), false)),
+                        .then(|| action(tr!(relocate_trash), Msg::StartRelocate(true), false)),
                 )
-                .push(
-                    (state.scan.is_none() && state.success.is_empty())
-                        .then(|| action("Обновить", Msg::StartRelocate(state.trash), false)),
-                )
+                .push((state.scan.is_none() && state.success.is_empty()).then(|| {
+                    action(
+                        tr!(diagnostics_refresh),
+                        Msg::StartRelocate(state.trash),
+                        false,
+                    )
+                }))
                 .push(back);
         }
         let mut body = column![header].width(Fill).spacing(16);
@@ -251,8 +266,8 @@ impl App {
                 .as_ref()
                 .and_then(|id| self.data.instances.iter().position(|entry| &entry.id == id))
                 .map_or_else(
-                    || action("Открыть корзину", Msg::StartRelocate(true), true),
-                    |index| action("Открыть сборку", Msg::Select(index), true),
+                    || action(tr!(relocate_open_trash), Msg::StartRelocate(true), true),
+                    |index| action(tr!(relocate_open_instance), Msg::Select(index), true),
                 );
             return body
                 .push(card(
@@ -262,16 +277,16 @@ impl App {
         }
         if state.scan.is_some() {
             return body
-                .push(note("Проверяем расположение и объём файлов…"))
+                .push(note(tr!(relocate_checking_file_locations_and_sizes)))
                 .into();
         }
         if state.active.is_some() {
-            body = body.push(text(&self.status).color(LILAC));
+            body = body.push(text(&self.status).color(colors().accent));
             if let Some(progress) = self.progress {
                 body = body.push(progress_bar(0.0..=1., progress));
             }
             if self.can_cancel() {
-                body = body.push(action("Отменить", Msg::Cancel, false));
+                body = body.push(action(tr!(relocate_cancel), Msg::Cancel, false));
             }
         }
         if let Some(preview) = state.preview.as_ref() {
@@ -279,9 +294,7 @@ impl App {
             if self.job.is_none() {
                 body = body.push(state.controls(preview));
             } else if state.active.is_none() {
-                body = body.push(note(
-                    "Завершите текущую задачу, чтобы изменить расположение сборки.",
-                ));
+                body = body.push(note(tr!(relocate_finish_the_current_task_before)));
             }
         } else if state.trash {
             body = body.push(state.items());

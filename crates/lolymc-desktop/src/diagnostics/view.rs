@@ -1,7 +1,7 @@
 use super::{Action, PAGE, State};
 use crate::{
     App, Msg,
-    ui::{INK, LILAC, MUTED, PANEL, action, bold, note},
+    ui::{INK, action, bold, colors, note},
 };
 use iced::{
     Alignment, Color, Element, Fill, Font, border, color,
@@ -16,11 +16,11 @@ struct Filter(Option<Level>);
 impl fmt::Display for Filter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self.0 {
-            None => "Все уровни",
-            Some(Level::Error) => "Ошибки",
-            Some(Level::Warning) => "Предупреждения",
-            Some(Level::Info) => "Информация",
-            Some(Level::Debug) => "Отладка",
+            None => tr!(diagnostics_all_levels),
+            Some(Level::Error) => tr!(diagnostics_errors),
+            Some(Level::Warning) => tr!(diagnostics_warnings),
+            Some(Level::Info) => tr!(diagnostics_info),
+            Some(Level::Debug) => tr!(diagnostics_debug),
         })
     }
 }
@@ -31,9 +31,9 @@ fn control(label: &str, command: Action, active: bool) -> Element<'_, Msg> {
 
 fn label(source: Source) -> &'static str {
     match source {
-        Source::Console => "Консоль запуска",
+        Source::Console => tr!(diagnostics_launch_console),
         Source::Latest => "latest.log",
-        Source::Crash => "Последний сбой",
+        Source::Crash => tr!(diagnostics_latest_crash),
     }
 }
 
@@ -42,35 +42,35 @@ fn accent(level: Level) -> Color {
         Level::Error => color!(0xffa3ae),
         Level::Warning => color!(0xffce98),
         Level::Info => INK,
-        Level::Debug => MUTED,
+        Level::Debug => colors().muted,
     }
 }
 
 fn advice(issue: Option<Issue>) -> (&'static str, &'static str) {
     match issue {
         Some(Issue::Java) => (
-            "Проверьте версию Java",
-            "Сравните требуемую версию с выбранной Java x64. В параметрах сборки можно вернуть автоматический выбор.",
+            tr!(diagnostics_check_your_java_version),
+            tr!(diagnostics_compare_the_required_version_with),
         ),
         Some(Issue::Dependency) => (
-            "Возможно, нужна зависимость",
-            "В разделе «Моды и ресурсы» проверьте обязательные моды, их версии и совместимость с загрузчиком.",
+            tr!(diagnostics_a_dependency_may_be_missing),
+            tr!(diagnostics_check_required_mods_versions_and),
         ),
         Some(Issue::DamagedFile) => (
-            "Файл отсутствует или повреждён",
-            "Для файлов игры откройте «Проверить и восстановить». Если указан мод, проверьте его архив и источник.",
+            tr!(diagnostics_missing_or_damaged_file),
+            tr!(diagnostics_for_game_files_use_verify),
         ),
         Some(Issue::Heap) => (
-            "Игре не хватает памяти",
-            "Проверьте лимит памяти сборки и требования модов. Увеличивайте лимит, только если в системе есть свободная память.",
+            tr!(diagnostics_the_game_ran_out_of),
+            tr!(diagnostics_check_instance_memory_and_mod),
         ),
         Some(Issue::NativeMemory) => (
-            "Java не смогла выделить память",
-            "Закройте лишние программы и проверьте параметры JVM. Слишком высокий лимит тоже может мешать запуску.",
+            tr!(diagnostics_java_could_not_allocate_memory),
+            tr!(diagnostics_close_unused_applications_and_check),
         ),
         None => (
-            "Причина не определена",
-            "Изучите исходное сообщение и соседние строки. Ошибка в журнале не всегда приводит к остановке игры.",
+            tr!(diagnostics_cause_unknown),
+            tr!(diagnostics_read_the_original_message_and),
         ),
     }
 }
@@ -83,7 +83,9 @@ fn diagnosis(doc: &Document) -> Option<Element<'_, Msg>> {
             column![
                 row![
                     bold(title, 17).width(Fill),
-                    text(format!("Строка {}", index + 1)).size(13).color(MUTED)
+                    text(tr!(diagnostics_line, index + 1))
+                        .size(13)
+                        .color(colors().muted)
                 ]
                 .align_y(Alignment::Center),
                 scrollable(
@@ -101,7 +103,7 @@ fn diagnosis(doc: &Document) -> Option<Element<'_, Msg>> {
         .width(Fill)
         .padding(14)
         .style(|_| container::Style {
-            background: Some(PANEL.into()),
+            background: Some(colors().panel.into()),
             border: border::rounded(12),
             ..Default::default()
         })
@@ -115,7 +117,7 @@ fn location(doc: &Document) -> Option<Element<'_, Msg>> {
     Some(
         text(format!("{date}{}", path.display()))
             .size(13)
-            .color(MUTED)
+            .color(colors().muted)
             .into(),
     )
 }
@@ -126,46 +128,47 @@ impl State {
         let count = self.matches.len();
         let end = (start + PAGE).min(count);
         let mut nav = row![
-            text(format!("Строки {}–{} из {count}", start + 1, end))
+            text(tr!(diagnostics_lines_of, [count], start + 1, end))
                 .size(14)
-                .color(MUTED)
+                .color(colors().muted)
                 .width(Fill)
         ]
         .align_y(Alignment::Center)
         .spacing(8);
         if start > 0 {
             nav = nav
-                .push(control("В начало", Action::Offset(0), false))
+                .push(control(tr!(diagnostics_first), Action::Offset(0), false))
                 .push(control(
-                    "Раньше",
+                    tr!(diagnostics_previous),
                     Action::Offset(start.saturating_sub(PAGE)),
                     false,
                 ));
         }
         if end < count {
             nav = nav
-                .push(control("Дальше", Action::Offset(end), false))
-                .push(control("В конец", Action::Offset(count), false));
+                .push(control(tr!(diagnostics_next), Action::Offset(end), false))
+                .push(control(tr!(diagnostics_last), Action::Offset(count), false));
         }
         nav.into()
     }
 
     fn review_view(&self, report: &str) -> Element<'_, Msg> {
         let mut body = column![
-            bold("Проверка экспорта", 26),
-            note("В файл попадут все строки по текущему фильтру. Останутся только номера, уровни и типовые события. Произвольные сообщения, имена, пути, адреса и чат скрыты."),
-        ].spacing(12);
+            bold(tr!(diagnostics_review_export), 26),
+            note(tr!(diagnostics_exports_all_filtered_lines_with)),
+        ]
+        .spacing(12);
         if !self.message.is_empty() {
-            body = body.push(text(&self.message).color(LILAC));
+            body = body.push(text(&self.message).color(colors().accent));
         }
         if self.saving {
-            body = body.push(note("Сохранение в новый файл .txt…"));
+            body = body.push(note(tr!(diagnostics_saving_to_a_new_txt)));
         } else {
             body = body
                 .push(
                     row![
-                        control("Сохранить .txt", Action::Save, true),
-                        control("Вернуться к журналу", Action::Dismiss, false)
+                        control(tr!(diagnostics_save_txt), Action::Save, true),
+                        control(tr!(diagnostics_back_to_log), Action::Dismiss, false)
                     ]
                     .spacing(10),
                 )
@@ -190,7 +193,7 @@ impl State {
                     text(format!("{:>4}", idx + 1))
                         .font(Font::MONOSPACE)
                         .size(13)
-                        .color(MUTED)
+                        .color(colors().muted)
                         .width(38),
                     text(line.level.label())
                         .font(Font::MONOSPACE)
@@ -218,37 +221,41 @@ impl App {
         }
         let mut body = column![
             row![
-                bold("Журнал и диагностика", 28).width(Fill),
-                (!state.loading).then(|| control("Обновить", Action::Refresh, false)),
-                action("Назад", Msg::Back, false)
+                bold(tr!(diagnostics_logs_and_diagnostics), 28).width(Fill),
+                (!state.loading).then(|| control(tr!(diagnostics_refresh), Action::Refresh, false)),
+                action(tr!(content_back), Msg::Back, false)
             ]
             .spacing(10)
             .align_y(Alignment::Center),
             text(self.current().map_or("", |it| &it.name))
-                .color(LILAC)
+                .color(colors().accent)
                 .size(16)
         ]
         .spacing(16)
         .width(Fill);
         if state.loading {
-            return body.push(note("Чтение журналов сборки…")).into();
+            return body
+                .push(note(tr!(diagnostics_reading_instance_logs)))
+                .into();
         }
         if !state.message.is_empty() {
-            body = body.push(text(&state.message).color(LILAC));
+            body = body.push(text(&state.message).color(colors().accent));
         }
         for warning in &state.data.warnings {
             body = body.push(
-                text(format!("Не удалось прочитать журнал. {warning}"))
+                text(tr!(diagnostics_could_not_read_log, [warning]))
                     .size(14)
                     .color(accent(Level::Warning)),
             );
         }
         let Some(doc) = state.document() else {
-            return body.push(crate::ui::empty(
+            return body
+                .push(crate::ui::empty(
                     crate::ui::Motif::Book,
-                    "Журналов пока нет",
-                    "После запуска здесь появятся сообщения игры. Если игра завершится с ошибкой, здесь же можно будет открыть отчёт.",
-                )).into();
+                    tr!(diagnostics_no_logs_yet),
+                    tr!(diagnostics_game_messages_will_appear_here),
+                ))
+                .into();
         };
         let mut sources = row![].spacing(8);
         for file in &state.data.documents {
@@ -260,12 +267,12 @@ impl App {
         }
         body = body.push(sources).push(location(doc));
         if doc.source == Source::Console {
-            body = body.push(note("До 500 последних сообщений и состояние запуска. Нажмите «Обновить», чтобы увидеть новые строки."));
+            body = body.push(note(tr!(diagnostics_up_to_500_recent_messages)));
         } else if doc.truncated {
             body = body.push(note(if doc.source == Source::Latest {
-                "Показан конец журнала. Строки пронумерованы в пределах фрагмента."
+                tr!(diagnostics_showing_the_end_of_the)
             } else {
-                "Показано начало отчёта. Полный текст доступен в исходном файле."
+                tr!(diagnostics_showing_the_start_of_the)
             }));
         }
         body = body.push(diagnosis(doc));
@@ -277,12 +284,10 @@ impl App {
                 .find(|file| file.source == Source::Crash)
             {
                 body = body
-                    .push(note(
-                        "Последний отчёт о сбое мог остаться от предыдущей игры. Сверьте дату.",
-                    ))
+                    .push(note(tr!(diagnostics_the_latest_crash_report_may)))
                     .push(location(report));
             } else {
-                body = body.push(note("Отдельный отчёт о сбое не найден."));
+                body = body.push(note(tr!(diagnostics_no_separate_crash_report_found)));
             }
         }
         let levels = [
@@ -295,7 +300,7 @@ impl App {
         .map(Filter);
         body = body.push(
             row![
-                crate::ui::field("Поиск по журналу", &state.query)
+                crate::ui::field(tr!(diagnostics_search_logs), &state.query)
                     .on_input(|query| Msg::Diagnostics(Action::Search(query)))
                     .padding(10),
                 crate::ui::choice(
@@ -304,16 +309,20 @@ impl App {
                     |filter| Msg::Diagnostics(Action::Level(filter.0))
                 )
                 .padding(10),
-                (!state.matches.is_empty()).then(|| control("Экспорт…", Action::Review, false))
+                (!state.matches.is_empty()).then(|| control(
+                    tr!(diagnostics_export),
+                    Action::Review,
+                    false
+                ))
             ]
             .align_y(Alignment::Center)
             .spacing(10),
         );
         if state.matches.is_empty() {
             body = body.push(note(if doc.journal.lines.is_empty() {
-                "Этот журнал пуст."
+                tr!(diagnostics_this_log_is_empty)
             } else {
-                "Нет совпадений. Измените запрос или выберите другой уровень."
+                tr!(diagnostics_no_matches_change_your_search)
             }));
         } else {
             body = body.push(state.pages()).push(state.rows(doc));

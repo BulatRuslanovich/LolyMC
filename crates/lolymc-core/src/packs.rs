@@ -50,7 +50,7 @@ pub struct Description {
 impl Description {
     fn new(format: Format, name: &str, game: &str, loader: Option<Loader>) -> Result<Self> {
         if !valid_id(game) {
-            return Err("Некорректная версия Minecraft в описании сборки".into());
+            return Err(tr!(packs_invalid_minecraft_version_in_instance).into());
         }
         if let Some(loader) = &loader {
             loader.validate(game)?;
@@ -58,7 +58,7 @@ impl Description {
         let name = clean_name(name);
         let mut notes = Vec::new();
         if legacy(game) {
-            notes.push("Старая версия Minecraft. Можно отдельно сохранить миры и скриншоты. При открытии в новой версии мир может измениться необратимо.".to_owned());
+            notes.push(tr!(packs_legacy_minecraft_version_you_can).to_owned());
         }
         Ok(Self {
             format,
@@ -77,7 +77,7 @@ impl Description {
 
     pub fn entry(&self, id: String, name: &str) -> Result<Entry> {
         if legacy(&self.game) {
-            return Err("Для старых версий доступен только экспорт пользовательских данных".into());
+            return Err(tr!(packs_legacy_versions_only_support_personal).into());
         }
         let mut entry = Entry::new(id, name.trim().to_owned(), self.game.clone());
         entry.loader = self.loader.clone();
@@ -95,7 +95,7 @@ pub fn clean_name(raw: &str) -> String {
         .take(80)
         .collect();
     if name.trim().is_empty() {
-        "Импортированная сборка".into()
+        tr!(packs_imported_instance).into()
     } else {
         name
     }
@@ -160,8 +160,8 @@ impl Remote {
     pub fn label(&self) -> String {
         match &self.source {
             Source::Modrinth(m) => m.path.clone(),
-            Source::CurseForge(c) => format!(
-                "Проект {}   ·   файл {}{}",
+            Source::CurseForge(c) => tr!(
+                packs_project_file,
                 c.project,
                 c.file,
                 c.name
@@ -298,12 +298,12 @@ impl ModrinthIndex {
             || index.game != "minecraft"
             || index.version_id.trim().is_empty()
         {
-            return Err("Требуется пакет Modrinth для Minecraft с форматом 1".into());
+            return Err(tr!(packs_expected_a_format_1_modrinth).into());
         }
         let game = index
             .dependencies
             .get("minecraft")
-            .ok_or("В пакете не указана версия Minecraft")?;
+            .ok_or(tr!(packs_missing_minecraft_version_in_pack))?;
         let mut loader = None;
         for (key, value) in &index.dependencies {
             let kind = match key.as_str() {
@@ -312,7 +312,7 @@ impl ModrinthIndex {
                 "quilt-loader" => Kind::Quilt,
                 "neoforge" => Kind::NeoForge,
                 "forge" => Kind::Forge,
-                _ => return Err(format!("Неизвестный компонент {key}")),
+                _ => return Err(tr!(packs_unknown_component, [key])),
             };
             set_loader(&mut loader, kind, value, game)?;
         }
@@ -336,16 +336,13 @@ impl ModrinthIndex {
                 classify(&file.path),
                 Group::Content | Group::Settings | Group::Data
             ) {
-                return Err(format!("Файл вне разрешённых папок игры — {}", file.path));
+                return Err(tr!(packs_file_outside_allowed_game_folders, file.path));
             }
             if file.file_size == 0
                 || !Checksum::Sha512(file.hashes.sha512.clone()).valid()
                 || !Checksum::Sha1(file.hashes.sha1.clone()).valid()
             {
-                return Err(format!(
-                    "В описании {} требуется размер, SHA-512 и SHA-1",
-                    file.path
-                ));
+                return Err(tr!(packs_entry_requires_a_size_sha, file.path));
             }
             file.hashes.sha1.make_ascii_lowercase();
             file.hashes.sha512.make_ascii_lowercase();
@@ -353,10 +350,7 @@ impl ModrinthIndex {
             if let Some(previous) = payloads.insert(file.hashes.sha512.clone(), identity.clone())
                 && identity != previous
             {
-                return Err(format!(
-                    "Различные размеры или SHA-1 при одинаковом SHA-512 — {}",
-                    file.path
-                ));
+                return Err(tr!(packs_different_sizes_or_sha_1, file.path));
             }
             if file.downloads.len() > 16
                 || file.downloads.iter().any(|url| {
@@ -365,7 +359,7 @@ impl ModrinthIndex {
                         || url.chars().any(|c| c.is_control() || c.is_whitespace())
                 })
             {
-                return Err(format!("Некорректная ссылка для {}", file.path));
+                return Err(tr!(packs_invalid_link_for, file.path));
             }
             result.files.push(Remote {
                 required: side == Requirement::Required,
@@ -375,7 +369,7 @@ impl ModrinthIndex {
         if server_only != 0 {
             result
                 .notes
-                .push(format!("Пропущено серверных файлов — {server_only}"))
+                .push(tr!(packs_server_files_skipped, [server_only]))
         }
         Ok(result)
     }
@@ -383,10 +377,10 @@ impl ModrinthIndex {
 
 fn parse<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T> {
     if bytes.len() as u64 > MAX_INDEX {
-        return Err("Слишком большой файл описания сборки".into());
+        return Err(tr!(packs_instance_metadata_too_large).into());
     }
     serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-        .map_err(|e| format!("Неверное описание сборки. {e}"))
+        .map_err(|e| tr!(packs_invalid_instance_metadata, [e]))
 }
 
 fn set_loader(slot: &mut Option<Loader>, kind: Kind, version: &str, game: &str) -> Result<()> {
@@ -397,7 +391,7 @@ fn set_loader(slot: &mut Option<Loader>, kind: Kind, version: &str, game: &str) 
     };
     let loader = Loader::new(kind, version)?;
     if slot.replace(loader).is_some() {
-        return Err("В сборке указано несколько загрузчиков".into());
+        return Err(tr!(packs_multiple_loaders_declared).into());
     }
     Ok(())
 }
@@ -480,10 +474,7 @@ fn curse_hash(item: &CurseEntry, algorithm: u32) -> Result<Option<String>> {
                 .as_ref()
                 .is_some_and(|old| !old.eq_ignore_ascii_case(value))
         {
-            return Err(format!(
-                "Неверная или противоречивая контрольная сумма файла CurseForge {}",
-                item.file
-            ));
+            return Err(tr!(packs_invalid_or_conflicting_checksum_for, item.file));
         }
         result = Some(value.to_ascii_lowercase());
     }
@@ -493,7 +484,7 @@ fn curse_hash(item: &CurseEntry, algorithm: u32) -> Result<Option<String>> {
 pub fn curseforge(bytes: &[u8]) -> Result<Description> {
     let doc: CurseManifest = parse(bytes)?;
     if doc.manifest_version != 1 || doc.manifest_type != "minecraftModpack" {
-        return Err("Неизвестный формат пакета CurseForge".into());
+        return Err(tr!(packs_unknown_curseforge_pack_format).into());
     }
     let game = &doc.minecraft.version;
     let mut loader = None;
@@ -504,7 +495,7 @@ pub fn curseforge(bytes: &[u8]) -> Result<Description> {
     for l in loaders {
         let (kind, version) =
             l.id.split_once('-')
-                .ok_or("Загрузчик CurseForge без версии")?;
+                .ok_or(tr!(packs_missing_curseforge_loader_version))?;
         if kind == "vanilla" {
             continue;
         }
@@ -519,11 +510,11 @@ pub fn curseforge(bytes: &[u8]) -> Result<Description> {
     }
     let mut seen = BTreeSet::new();
     if doc.files.len() > MAX_ENTRIES {
-        return Err("Слишком много файлов CurseForge".into());
+        return Err(tr!(packs_too_many_curseforge_files).into());
     }
     for item in doc.files {
         if item.project == 0 || item.file == 0 || !seen.insert((item.project, item.file)) {
-            return Err("Повторяющийся или пустой идентификатор CurseForge".into());
+            return Err(tr!(packs_duplicate_or_empty_curseforge_id).into());
         }
         let sha1 = curse_hash(&item, 1)?;
         let md5 = curse_hash(&item, 2)?;
@@ -533,7 +524,7 @@ pub fn curseforge(bytes: &[u8]) -> Result<Description> {
             .is_some_and(|s| s.contains('/') || validate_path(s).is_err())
             || item.size.is_some_and(|s| s == 0 || s > MAX_FILE)
         {
-            return Err(format!("Неверное описание файла CurseForge {}", item.file));
+            return Err(tr!(packs_invalid_metadata_for_curseforge_file, item.file));
         }
         result.files.push(Remote {
             required: item.required.unwrap_or(true),
@@ -548,7 +539,9 @@ pub fn curseforge(bytes: &[u8]) -> Result<Description> {
         });
     }
     if !result.files.is_empty() {
-        result.notes.push("CurseForge часто указывает только номера проекта и файла. Без контрольной суммы проверьте номер на странице автора перед выбором.".into());
+        result
+            .notes
+            .push(tr!(packs_curseforge_often_provides_only_project).into());
     }
     Ok(result)
 }
@@ -601,7 +594,7 @@ pub fn multimc(cfg: &str, index: Option<&[u8]>, fallback: &str) -> Result<Descri
     if let Some(bytes) = index {
         let pack: MultiPack = parse(bytes)?;
         if pack.version != 1 {
-            return Err("Неподдерживаемая версия mmc-pack.json".into());
+            return Err(tr!(packs_unsupported_mmc_pack_json_version).into());
         }
         for part in pack.components {
             let uid = part.uid;
@@ -609,7 +602,7 @@ pub fn multimc(cfg: &str, index: Option<&[u8]>, fallback: &str) -> Result<Descri
             let kind = match uid.as_str() {
                 "net.minecraft" => {
                     if game.is_some() {
-                        return Err("В сборке несколько версий Minecraft".into());
+                        return Err(tr!(packs_multiple_minecraft_versions_in_this).into());
                     }
                     game = value;
                     continue;
@@ -625,13 +618,13 @@ pub fn multimc(cfg: &str, index: Option<&[u8]>, fallback: &str) -> Result<Descri
                             "org.lwjgl" | "org.lwjgl3" | "net.fabricmc.intermediary"
                         )
                     {
-                        warnings.push(format!("Не переносится компонент {}", clean_name(&uid)));
+                        warnings.push(tr!(packs_cannot_transfer_component, clean_name(&uid)));
                         unsupported_components.push(uid);
                     }
                     continue;
                 }
             };
-            names.push((kind, value.ok_or("Отсутствует версия загрузчика")?));
+            names.push((kind, value.ok_or(tr!(packs_loader_version_missing))?));
         }
     }
     let game = game
@@ -642,7 +635,7 @@ pub fn multimc(cfg: &str, index: Option<&[u8]>, fallback: &str) -> Result<Descri
                 .or_else(|| options.get("MinecraftVersion"))
                 .copied()
         })
-        .ok_or("В сборке не указана версия Minecraft")?;
+        .ok_or(tr!(packs_no_minecraft_version_specified_for))?;
     let mut loader = None;
     for (kind, version) in names {
         if legacy(game) {
@@ -661,7 +654,7 @@ pub fn multimc(cfg: &str, index: Option<&[u8]>, fallback: &str) -> Result<Descri
             .and_then(|v| v.parse().ok())
             .filter(|&v| validate_memory(v).is_ok());
         if result.memory_mib.is_none() {
-            warnings.push("Некорректный лимит памяти заменён настройкой библиотеки".into());
+            warnings.push(tr!(packs_invalid_memory_limit_replaced_with).into());
         }
     }
     result.cover_key = options
@@ -669,7 +662,7 @@ pub fn multimc(cfg: &str, index: Option<&[u8]>, fallback: &str) -> Result<Descri
         .copied()
         .filter(|v| valid_id(v) && *v != "default")
         .map(str::to_owned);
-    warnings.push("Переносятся только игровые файлы, название, обложка и лимит памяти. Профили, команды запуска и настройки Java будут взяты из LolyMC.".into());
+    warnings.push(tr!(packs_transfers_game_files_name_cover).into());
     result.notes.extend(warnings);
     Ok(result)
 }
@@ -690,8 +683,8 @@ pub fn validate_path(path: &str) -> Result<()> {
             .chars()
             .any(|ch| matches!(ch,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
     {
-        return Err(format!(
-            "Недопустимый путь в сборке — {}",
+        return Err(tr!(
+            packs_invalid_instance_path,
             path.chars()
                 .filter(|c| !c.is_control())
                 .take(140)
@@ -708,7 +701,7 @@ impl Paths {
             || self.count >= MAX_ENTRIES
             || self.seen.len() >= MAX_ENTRIES * 2
         {
-            return Err("Превышен лимит размера или количества файлов сборки".into());
+            return Err(tr!(packs_instance_file_count_or_size).into());
         }
         self.bytes += size;
         self.count += 1;
@@ -729,7 +722,7 @@ impl Paths {
             let folded = key.to_lowercase();
             if let Some((old, was_dir)) = self.seen.get(&folded) {
                 if *old != key || !*was_dir || !is_dir {
-                    return Err(format!("Конфликт имён файлов — {old} и {path}"));
+                    return Err(tr!(packs_conflicting_file_names_and, [old, path]));
                 }
             } else {
                 self.seen.insert(folded, (key.clone(), is_dir));

@@ -20,7 +20,9 @@ const MAX_ENTRIES: usize = 250_000;
 const MAX_DEPTH: usize = 64;
 const MAX_PATH_BYTES: usize = 4096;
 const MAX_PATH_SUM: usize = 64 * 1024 * 1024;
-const CHANGED: &str = "Файлы изменились во время копирования. Закройте игру и повторите попытку.";
+fn changed_message() -> &'static str {
+    tr!(tree_files_changed_while_copying_close)
+}
 
 #[derive(Debug, PartialEq)]
 struct Stamp {
@@ -34,7 +36,7 @@ struct Stamp {
 impl Stamp {
     fn new(meta: &Metadata) -> Result<Self> {
         if is_link(meta) || !(meta.is_dir() || meta.is_file()) {
-            return Err("Ссылки и специальные файлы нельзя включать в копию.".into());
+            return Err(tr!(tree_cannot_copy_links_or_special).into());
         }
         Ok(Self {
             bytes: if meta.is_dir() { 0 } else { meta.len() },
@@ -79,10 +81,10 @@ impl Inventory {
         let inventory = Self::scan(source, world, cancel)?;
         if let Some(lock) = &session {
             if inventory.session.as_ref() != Some(&Stamp::new(&lock.metadata()?)?) {
-                return Err(CHANGED.into());
+                return Err(changed_message().into());
             }
         } else if inventory.has_session() {
-            return Err(CHANGED.into());
+            return Err(changed_message().into());
         }
         Ok((inventory, session))
     }
@@ -136,11 +138,11 @@ impl Inventory {
                     let expected = self.sessions.get(name);
                     if let Some(file) = handle {
                         if expected != Some(&Stamp::new(&file.metadata()?)?) {
-                            return Err(CHANGED.into());
+                            return Err(changed_message().into());
                         }
                         guards.push(file);
                     } else if expected.is_some() {
-                        return Err(CHANGED.into());
+                        return Err(changed_message().into());
                     }
                 }
             }
@@ -152,7 +154,7 @@ impl Inventory {
         cancel.check()?;
         let root = Stamp::new(&dir.symlink_metadata()?)?;
         if !root.directory {
-            return Err("Не найдена папка с данными.".into());
+            return Err(tr!(tree_data_folder_missing).into());
         }
         let mut info = Self {
             world,
@@ -166,14 +168,14 @@ impl Inventory {
                 !meta.directory && matches!(path.as_str(), "level.dat" | "level.dat_old")
             })
         {
-            return Err("В папке мира нет level.dat или level.dat_old.".into());
+            return Err(tr!(tree_world_folder_contains_neither_level).into());
         }
         Ok(info)
     }
 
     fn visit(&mut self, dir: &Path, prefix: &str, cancel: &Cancel) -> Result<()> {
         if prefix.matches('/').count() > MAX_DEPTH {
-            return Err("Превышена глубина вложенности папок.".into());
+            return Err(tr!(tree_folder_nesting_limit_exceeded).into());
         }
         let mut names = HashSet::new();
         for entry in fs::read_dir(dir)? {
@@ -182,9 +184,9 @@ impl Inventory {
             let file = entry
                 .file_name()
                 .into_string()
-                .map_err(|_| "Имя файла не в UTF-8.")?;
+                .map_err(|_| tr!(packs_file_name_is_not_utf))?;
             if !safe_relative(&file) || !names.insert(file.to_lowercase()) {
-                return Err(format!("Непереносимое или повторяющееся имя файла «{file}».").into());
+                return Err(tr!(tree_nonportable_or_duplicate_file_name, [file]).into());
             }
             let name = format!("{prefix}{file}");
             let path = entry.path();
@@ -196,7 +198,7 @@ impl Inventory {
                     && prefix.matches('/').count() == 2
                 {
                     if stamp.directory {
-                        return Err("Некорректный session.lock.".into());
+                        return Err(tr!(tree_invalid_session_lock).into());
                     }
                     self.sessions
                         .insert(prefix.trim_end_matches('/').to_owned(), stamp);
@@ -208,14 +210,14 @@ impl Inventory {
                 {
                     self.skipped += 1;
                     if self.skipped > MAX_ENTRIES {
-                        return Err("Слишком много объектов в папке сборки.".into());
+                        return Err(tr!(tree_too_many_items_in_the).into());
                     }
                     continue;
                 }
             }
             if self.world && name == "session.lock" {
                 if stamp.directory {
-                    return Err("Некорректный session.lock.".into());
+                    return Err(tr!(tree_invalid_session_lock).into());
                 }
                 self.session = Some(stamp);
                 continue;
@@ -225,15 +227,13 @@ impl Inventory {
                 || self.path_bytes > MAX_PATH_SUM
                 || self.paths.len() >= MAX_ENTRIES
             {
-                return Err(
-                    "Слишком много файлов или слишком длинные пути для одной копии.".into(),
-                );
+                return Err(tr!(tree_too_many_files_or_paths).into());
             }
             let subdir = stamp.directory;
             self.bytes = self
                 .bytes
                 .checked_add(stamp.bytes)
-                .ok_or("Размер копии слишком велик.")?;
+                .ok_or(tr!(tree_copy_too_large))?;
             self.files += u64::from(!subdir);
             self.paths.push((name, stamp));
             if subdir {
@@ -252,11 +252,11 @@ impl Inventory {
         progress: &mut impl FnMut(Progress),
     ) -> Result<String> {
         cancel.check()?;
-        let parent = target.parent().ok_or("Нет папки назначения.")?;
+        let parent = target
+            .parent()
+            .ok_or(tr!(import_missing_destination_folder))?;
         if fs2::available_space(parent)? < self.bytes {
-            return Err(
-                "Недостаточно места для копии. Освободите место и повторите попытку.".into(),
-            );
+            return Err(tr!(transfer_insufficient_space_for_copy_free).into());
         }
         let _sessions = self.lock_sessions(source, cancel)?;
         fs::create_dir(target)?;
@@ -285,7 +285,7 @@ impl Inventory {
             }
             let mut input = File::open(src)?;
             if &Stamp::new(&input.metadata()?)? != stamp {
-                return Err(CHANGED.into());
+                return Err(changed_message().into());
             }
             let mut file_hash = Sha256::new();
             let mut dest = File::create_new(&dst)?;
@@ -308,7 +308,7 @@ impl Inventory {
                 }
             }
             if input.read(&mut buf[..1])? != 0 || &Stamp::new(&input.metadata()?)? != stamp {
-                return Err(CHANGED.into());
+                return Err(changed_message().into());
             }
             if let Some(modified) = stamp.modified {
                 dest.set_modified(modified)?;
@@ -318,7 +318,7 @@ impl Inventory {
             let sum = file_hash.finalize();
             let checksum = Checksum::Sha256(format!("{sum:x}"));
             if !matches_file(&dst, &checksum, Some(stamp.bytes), cancel)? {
-                return Err(format!("Не удалось проверить копию файла «{name}».").into());
+                return Err(tr!(tree_could_not_verify_copied_file, [name]).into());
             }
             digest.update(stamp.bytes.to_be_bytes());
             digest.update(sum);
@@ -332,7 +332,7 @@ impl Inventory {
         let mut current = Self::inspect(source, self.world, self.mode, cancel)?;
         current.exclude(self.excluded.clone());
         if self != &current {
-            return Err(CHANGED.into());
+            return Err(changed_message().into());
         }
         cancel.check()?;
         Ok(format!("{:x}", digest.finalize()))

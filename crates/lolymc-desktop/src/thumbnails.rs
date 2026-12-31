@@ -2,7 +2,7 @@
 //! its display name or path alone, identifies an installed icon.
 use crate::{
     App, Msg, Page,
-    ui::{LILAC, SEMIBOLD},
+    ui::{SEMIBOLD, colors},
 };
 use iced::{
     Element, Task, border, color,
@@ -87,7 +87,7 @@ impl State {
             text(initials)
                 .font(SEMIBOLD)
                 .size(edge * 2 / 5)
-                .color(LILAC),
+                .color(colors().accent),
         )
         .center(edge)
         .style(|_| container::background(color!(0x3c3157)).border(border::rounded(8)))

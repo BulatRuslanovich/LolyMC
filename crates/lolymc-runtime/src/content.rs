@@ -90,14 +90,14 @@ fn read_doc<T: serde::de::DeserializeOwned>(dir: &Path, path: &str) -> Result<Op
     }
     let meta = path.symlink_metadata()?;
     if !meta.is_file() || meta.len() > MAX_DOC {
-        return Err("Повреждено описание файлов сборки".into());
+        return Err(tr!(content_corrupt_instance_file_metadata).into());
     }
     let mut bytes = Vec::new();
     File::open(path)?
         .take(MAX_DOC + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_DOC {
-        return Err("Слишком большой журнал модов".into());
+        return Err(tr!(content_mod_journal_too_large).into());
     }
     Ok(Some(serde_json::from_slice(&bytes)?))
 }
@@ -105,16 +105,16 @@ fn write_doc(dir: &Path, path: &str, value: &impl Serialize) -> Result<()> {
     let dest = local_path(dir, path)?;
     let bytes = serde_json::to_vec(value)?;
     if bytes.len() as u64 > MAX_DOC {
-        return Err("Слишком большой журнал модов".into());
+        return Err(tr!(content_mod_journal_too_large).into());
     }
-    fs::create_dir_all(dest.parent().ok_or("Нет папки журнала")?)?;
+    fs::create_dir_all(dest.parent().ok_or(tr!(content_missing_journal_folder))?)?;
     atomic_write(&dest, &bytes)
 }
 
 fn lock(dir: &Path) -> Result<File> {
     fs::create_dir_all(dir)?;
     let guard = exclusive(&local_path(dir, ".lolymc.lock")?)
-        .map_err(|e| format!("Сборка занята. Завершите игру или текущую операцию. {e}"))?;
+        .map_err(|e| tr!(content_instance_busy_close_the_game, [e]))?;
     crate::worlds::recover_locked(dir)?;
     recover_locked(dir)?;
     Ok(guard)
@@ -123,7 +123,7 @@ fn lock(dir: &Path) -> Result<File> {
 fn file_size(path: &Path) -> Result<u64> {
     let meta = path.symlink_metadata()?;
     if !meta.is_file() || is_link(&meta) || meta.len() > MAX_FILE {
-        return Err(format!("Нужен обычный файл размером до 2 ГиБ — {}", path.display()).into());
+        return Err(tr!(content_choose_a_regular_file_up, path.display()).into());
     }
     Ok(meta.len())
 }
@@ -138,7 +138,7 @@ pub enum Selection {
 /// through its own review and must never be copied into resourcepacks.
 pub fn classify(inputs: &mut [Input], cancel: &Cancel) -> Result<Selection> {
     if inputs.is_empty() || inputs.len() > MAX_FILES {
-        return Err("Выберите от 1 до 10 000 файлов".into());
+        return Err(tr!(content_choose_between_1_and_10).into());
     }
     let single = inputs.len() == 1;
     let mut ambiguous = Vec::new();
@@ -154,7 +154,7 @@ pub fn classify(inputs: &mut [Input], cancel: &Cancel) -> Result<Selection> {
                     return Ok(Selection::Modpack(input.path.clone()));
                 }
                 archive::Detection::Modpack => {
-                    return Err("Откройте модпак отдельно от модов и ресурсов.".into());
+                    return Err(tr!(content_open_modpacks_separately_from_mods).into());
                 }
             }
         }
@@ -166,7 +166,7 @@ pub fn classify(inputs: &mut [Input], cancel: &Cancel) -> Result<Selection> {
 pub fn identify(inputs: &mut [Input], cancel: &Cancel) -> Result<Vec<usize>> {
     match classify(inputs, cancel)? {
         Selection::Content { ambiguous } => Ok(ambiguous),
-        Selection::Modpack(_) => Err("Откройте ZIP в разделе «Импорт и экспорт».".into()),
+        Selection::Modpack(_) => Err(tr!(content_open_the_zip_under_import).into()),
     }
 }
 impl Input {
@@ -174,7 +174,7 @@ impl Input {
         self.name
             .as_deref()
             .or_else(|| self.path.file_name()?.to_str())
-            .ok_or_else(|| "Недопустимое имя файла".into())
+            .ok_or_else(|| tr!(content_invalid_file_name).into())
     }
 }
 
@@ -196,7 +196,7 @@ pub fn scan_external(dir: &Path, entry: &Entry, cancel: &Cancel) -> Result<Inven
     cancel.check()?;
     let meta = dir.symlink_metadata()?;
     if !meta.is_dir() || is_link(&meta) {
-        return Err("Для проверки нужна обычная папка игры.".into());
+        return Err(tr!(content_choose_a_regular_game_folder).into());
     }
     inspect_directory(dir, entry, &Registry::default(), cancel)
 }
@@ -221,10 +221,10 @@ fn inspect_directory(
                 continue;
             };
             if inventory.files.len() >= MAX_FILES {
-                return Err("Слишком много файлов сборки".into());
+                return Err(tr!(content_too_many_instance_files).into());
             }
             if child.file_name().to_str().is_none() || child.file_type()?.is_dir() {
-                inventory.warnings.push(format!("Пропущен объект {path}"));
+                inventory.warnings.push(tr!(content_skipped, [path]));
                 continue;
             }
             let source = local_path(dir, &path)?;
@@ -270,16 +270,16 @@ fn inspect_directory(
 /// Called only on a private, unpublished import. Never inherit registry data from a pack.
 pub fn record_import(dir: &Path, origins: BTreeMap<String, Origin>, cancel: &Cancel) -> Result<()> {
     if origins.len() > MAX_FILES {
-        return Err("Слишком много файлов сборки".into());
+        return Err(tr!(content_too_many_instance_files).into());
     }
     if local_path(dir, ".lolymc-content")?.try_exists()? {
-        return Err("Папка учёта файлов уже существует".into());
+        return Err(tr!(content_file_tracking_folder_already_exists).into());
     }
     let mut state = Registry::default();
     for (path, origin) in origins {
         cancel.check()?;
         let Some((kind, name, _)) = Kind::parse(&path) else {
-            return Err("Неизвестный путь импорта".into());
+            return Err(tr!(content_unknown_import_path).into());
         };
         let source = local_path(dir, &path)?;
         file_size(&source)?;
@@ -388,7 +388,7 @@ impl Plan {
         let _guard = lock(&dir)?;
         let current = inspect_directory(&dir, &self.entry, &self.state, cancel)?;
         if self.before != fingerprint(&current.files) || self.state != Registry::read(&dir)? {
-            return Err("Содержимое сборки изменилось. Повторите проверку.".into());
+            return Err(tr!(content_instance_contents_changed_check_again).into());
         }
         transaction::commit(&dir, &self.state, &self.changes, &self.sources, cancel)
     }
@@ -421,17 +421,17 @@ pub(crate) fn prepare_checked(
         files
             .iter()
             .find(|f| f.path == path)
-            .ok_or("Файл не найден")
+            .ok_or(tr!(content_file_missing))
     };
     let adding = matches!(op, Operation::Add(_));
     match op {
         Operation::Add(mut inputs) => {
             if !identify(&mut inputs, cancel)?.is_empty() {
-                return Err("Уточните тип ZIP".into());
+                return Err(tr!(content_select_zip_type).into());
             }
             for input in inputs {
                 cancel.check()?;
-                let kind = input.kind.ok_or("Выберите тип файла")?;
+                let kind = input.kind.ok_or(tr!(content_choose_file_type))?;
                 let name = input.filename()?;
                 let mut enabled = true;
                 if let Some(old) = &input.replace {
@@ -439,7 +439,12 @@ pub(crate) fn prepare_checked(
                     if let Origin::Modrinth { project, .. } = &input.origin
                         && !matches!(&previous.origin,Origin::Modrinth { project:id,.. } if project == id)
                     {
-                        return Err("Исходный проект изменился. Обновите список файлов.".into());
+                        return Err(tr!(content_original_project_changed_refresh_the).into());
+                    }
+                    if let Origin::CurseForge { project, .. } = &input.origin
+                        && !matches!(&previous.origin,Origin::CurseForge { project:id,.. } if project == id)
+                    {
+                        return Err(tr!(content_original_project_changed_refresh_the).into());
                     }
                     if previous.kind != kind
                         || previous.modified
@@ -448,16 +453,13 @@ pub(crate) fn prepare_checked(
                             .insert(old.clone(), FileInfo::capture(previous, &state))
                             .is_some()
                     {
-                        return Err(format!("Замена недоступна — {old}").into());
+                        return Err(tr!(content_cannot_replace, [old]).into());
                     }
                     enabled = previous.enabled;
                 }
                 let dest = kind.path(name, enabled)?;
                 if before.contains_key(&dest) && input.replace.as_ref() != Some(&dest) {
-                    return Err(format!(
-                        "{dest} уже существует. Выберите файл в списке и нажмите «Заменить»."
-                    )
-                    .into());
+                    return Err(tr!(content_already_exists_select_the_file, [dest]).into());
                 }
                 if let Some(old) = &input.replace
                     && old != &dest
@@ -466,15 +468,13 @@ pub(crate) fn prepare_checked(
                 }
                 let size = file_size(&input.path)?;
                 if input.origin != Origin::Local && input.checksum.is_none() {
-                    return Err(
-                        format!("Для файла {name} нет контрольной суммы поставщика.").into(),
-                    );
+                    return Err(tr!(content_no_provider_checksum_for, [name]).into());
                 }
                 if let Some(checksum) = &input.checksum
                     && (!checksum.valid()
                         || !matches_file(&input.path, checksum, Some(size), cancel)?)
                 {
-                    return Err(format!("Неверная контрольная сумма — {name}").into());
+                    return Err(tr!(content_invalid_checksum, [name]).into());
                 }
                 let hash = sha256(&input.path, cancel)?.hex().to_owned();
                 let source = Source {
@@ -482,7 +482,7 @@ pub(crate) fn prepare_checked(
                     checksum: input.checksum,
                 };
                 if sources.insert(dest.clone(), source).is_some() {
-                    return Err(format!("Дважды выбран {dest}").into());
+                    return Err(tr!(content_selected_twice, [dest]).into());
                 }
                 changes.new.insert(
                     dest,
@@ -502,10 +502,10 @@ pub(crate) fn prepare_checked(
                 .old
                 .insert(path.clone(), FileInfo::capture(item, &state));
             if matches!(op, Operation::Toggle(_)) {
-                let (kind, name, enabled) = Kind::parse(path).ok_or("Недопустимое имя")?;
+                let (kind, name, enabled) = Kind::parse(path).ok_or(tr!(content_invalid_name))?;
                 let dest = kind.path(name, !enabled)?;
                 if before.contains_key(&dest) {
-                    return Err(format!("Файл {dest} уже существует").into());
+                    return Err(tr!(content_file_already_exists, [dest]).into());
                 }
                 sources.insert(dest.clone(), local_path(&dir, path)?.into());
                 changes.renames.insert(dest.clone(), path.clone());
@@ -517,7 +517,7 @@ pub(crate) fn prepare_checked(
                 .undo
                 .as_ref()
                 .filter(|u| u.matches(&files))
-                .ok_or("Откат недоступен. Проверьте изменения на диске.")?;
+                .ok_or(tr!(content_cannot_undo_check_changes_on))?;
             changes.old = undo.new.clone();
             changes.new = undo.old.clone();
             changes.renames = undo
@@ -548,9 +548,9 @@ pub(crate) fn prepare_checked(
     for (path, info) in &mut changes.new {
         cancel.check()?;
         if !names.insert(key(path)) {
-            return Err(format!("Повторяющееся имя — {path}").into());
+            return Err(tr!(content_duplicate_name, [path]).into());
         }
-        let (kind, name, enabled) = Kind::parse(path).ok_or("Недопустимый путь")?;
+        let (kind, name, enabled) = Kind::parse(path).ok_or(tr!(content_invalid_path))?;
         let source = &sources[path].path;
         let metadata = match archive::inspect(
             source,
@@ -581,7 +581,7 @@ pub(crate) fn prepare_checked(
     }
     cancel.check()?;
     if files.len() > MAX_FILES {
-        return Err("Слишком много файлов сборки".into());
+        return Err(tr!(content_too_many_instance_files).into());
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let issues = analyze(entry, &files);

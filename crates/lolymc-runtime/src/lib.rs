@@ -1,3 +1,5 @@
+#[macro_use]
+extern crate lolymc_core;
 use reqwest::blocking::Client;
 use sha1::{Digest, Sha1};
 use std::{error::Error, fs, path::Path, time::Duration};
@@ -69,6 +71,7 @@ pub mod skins;
 pub mod storage;
 pub mod temurin;
 pub mod transfer;
+pub mod updates;
 pub mod vanilla;
 pub mod visuals;
 pub mod worlds;

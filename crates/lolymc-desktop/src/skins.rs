@@ -213,7 +213,7 @@ impl App {
                 return Task::perform(
                     async move {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Скин Minecraft")
+                            .set_title(tr!(skins_minecraft_skin))
                             .add_filter("PNG", &["png"])
                             .pick_file()
                             .await
@@ -269,8 +269,7 @@ impl App {
                 s.status.clear();
                 s.error.clear();
                 if let Some(cmd) = skin.command() {
-                    s.status =
-                        "Команда скопирована. Вставьте её в чат сервера со SkinsRestorer.".into();
+                    s.status = tr!(skins_command_copied_paste_it_into).into();
                     return clipboard::write(cmd);
                 }
                 s.mode = Mode::Consent(None);
@@ -301,9 +300,9 @@ impl App {
                 s.writing = Some(nick.clone());
                 s.error.clear();
                 s.status = if save || remove {
-                    "Сохраняем изменения…"
+                    tr!(skins_saving_changes)
                 } else {
-                    "Подготовка скина для сервера…"
+                    tr!(skins_preparing_skin_for_server)
                 }
                 .into();
                 return work(move || {
@@ -312,7 +311,7 @@ impl App {
                             Skin::remove(&config, &nick)?;
                             return Ok(Saved {
                                 skin: None,
-                                delivery: Ok("Скин удалён с этого компьютера.".into()),
+                                delivery: Ok(tr!(skins_skin_removed_from_this_computer).into()),
                             });
                         }
                         if !save {
@@ -322,15 +321,18 @@ impl App {
                         // An expired pairing link must not lose the completed
                         // MineSkin generation or upload the PNG again on retry.
                         let delivery = if save {
-                            Ok("Скин сохранён на этом компьютере.".into())
+                            Ok(tr!(skins_skin_saved_on_this_computer).into())
                         } else if let Some(link) = link {
                             link.apply(&nick, &skin)
-                                .map(|_| "Запрос передан в Chank 4. Проверьте ответ SkinsRestorer в игре.".into())
+                                .map(|_| tr!(skins_request_sent_to_chank_4).into())
                                 .map_err(|e| e.to_string())
                         } else {
-                            Ok("Скин готов. Скопируйте команду для чата.".into())
+                            Ok(tr!(skins_skin_ready_copy_the_chat).into())
                         };
-                        Ok(Saved { skin: Some(Arc::new(skin)), delivery })
+                        Ok(Saved {
+                            skin: Some(Arc::new(skin)),
+                            delivery,
+                        })
                     })()
                     .map_err(|e| e.to_string());
                     Finished(nick, result)

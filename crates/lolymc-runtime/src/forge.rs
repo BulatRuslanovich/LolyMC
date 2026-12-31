@@ -139,7 +139,7 @@ impl Build {
                 "only modern Forge and NeoForge profiles with Java 17+ are supported".into(),
             );
         }
-        progress(Progress::Stage(format!("Проверка {loader}")));
+        progress(Progress::Stage(tr!(forge_checking, [loader])));
         if Installation::read(root, game, loader)
             .and_then(|pin| pin.verify(root, cancel))
             .is_ok()
@@ -281,7 +281,7 @@ impl Build {
                 return Err(format!("incorrect processor output or library {rel}").into());
             }
         }
-        progress(Progress::Stage(format!("Проверка результатов {loader}")));
+        progress(Progress::Stage(tr!(forge_checking_output, [loader])));
         let mut records = Vec::new();
         collect(&libraries, "", &mut records, cancel)?;
         let result = Installation {

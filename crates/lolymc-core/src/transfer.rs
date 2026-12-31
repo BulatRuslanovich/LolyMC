@@ -238,27 +238,28 @@ pub fn check_capacity(available: u64, files: u64, cover: u64) -> Result<(), &'st
         .checked_add(cover)
         .is_none_or(|needed| needed > available)
     {
-        return Err("Недостаточно места для копии. Освободите место и повторите попытку.");
+        return Err(tr!(transfer_insufficient_space_for_copy_free));
     }
     Ok(())
 }
 
 pub fn check_components(game: &str, loader: Option<&Loader>) -> Result<(), String> {
     if !valid_id(game) {
-        return Err("Укажите корректную версию Minecraft.".into());
+        return Err(tr!(transfer_enter_a_valid_minecraft_version).into());
     }
     if packs::legacy(game) {
-        return Err(format!(
-            "Для Minecraft {game} доступен только перенос миров и скриншотов."
+        return Err(tr!(
+            transfer_minecraft_supports_transferring_worlds_and,
+            [game]
         ));
     }
     if let Some(loader) = loader {
         loader
             .validate(game)
-            .map_err(|_| "Проверьте версии Minecraft и загрузчика.")?;
+            .map_err(|_| tr!(transfer_check_the_game_and_loader))?;
         if loader.kind.has_processors() {
             forge::installer_url(game, loader)
-                .map_err(|_| format!("Проверьте совместимость {loader} с Minecraft {game}."))?;
+                .map_err(|_| tr!(transfer_check_compatibility_with_minecraft, [game, loader]))?;
         }
     }
     Ok(())

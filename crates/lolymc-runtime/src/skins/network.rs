@@ -9,8 +9,12 @@ use url::Url;
 
 const QUEUE: &str = "https://api.mineskin.org/v2/queue";
 const ENDPOINT: &str = "/api/lolymc/skin";
-const INVALID: &str = "В игре введите /lolyskin и нажмите «Скопировать ссылку».";
-const NETWORK: &str = "Нет соединения с MineSkin. Проверьте сеть и повторите попытку.";
+fn invalid_message() -> &'static str {
+    tr!(network_enter_lolyskin_in_game_and)
+}
+fn network_message() -> &'static str {
+    tr!(network_cannot_reach_mineskin_check_your)
+}
 
 pub(super) fn valid_id(s: &str) -> bool {
     s.len() == 32
@@ -33,11 +37,11 @@ fn body(response: Response) -> Result<Value> {
     response
         .take(131073)
         .read_to_end(&mut bytes)
-        .map_err(|_| "Не удалось дочитать ответ сервиса. Попробуйте снова.")?;
+        .map_err(|_| tr!(network_incomplete_service_response_please_retry))?;
     if bytes.len() > 131072 {
-        return Err("Слишком большой ответ сервиса.".into());
+        return Err(tr!(network_service_response_too_large).into());
     }
-    Ok(serde_json::from_slice(&bytes).map_err(|_| "Сервис вернул некорректный ответ.")?)
+    Ok(serde_json::from_slice(&bytes).map_err(|_| tr!(network_invalid_response_from_service))?)
 }
 
 enum Step {
@@ -52,7 +56,7 @@ fn step(data: &Value) -> Result<Step> {
                 .as_str()
                 .or_else(|| job["result"].as_str())
                 .and_then(|s| uuid::Uuid::parse_str(s).ok())
-                .ok_or("MineSkin не вернул ID скина.")?;
+                .ok_or(tr!(network_mineskin_did_not_return_a))?;
             Ok(Step::Ready(id.simple().to_string()))
         }
         Some("waiting" | "active") => {
@@ -64,10 +68,10 @@ fn step(data: &Value) -> Result<Step> {
                         && s.bytes()
                             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
                 })
-                .ok_or("Не удалось проверить очередь MineSkin.")?;
+                .ok_or(tr!(network_could_not_check_the_mineskin))?;
             Ok(Step::Pending(id.into()))
         }
-        _ => Err("MineSkin не смог создать скин. Проверьте PNG и повторите позже.".into()),
+        _ => Err(tr!(network_mineskin_could_not_generate_a).into()),
     }
 }
 
@@ -87,13 +91,13 @@ pub fn publish(skin: &mut Skin) -> Result<()> {
     let start = Instant::now();
     let mut request = client.post(QUEUE).multipart(form);
     loop {
-        let response = request.send().map_err(|_| NETWORK)?;
+        let response = request.send().map_err(|_| network_message())?;
         if response.status() == StatusCode::TOO_MANY_REQUESTS {
-            return Err("MineSkin ограничил частоту запросов. Повторите позже.".into());
+            return Err(tr!(network_mineskin_rate_limit_reached_try).into());
         }
         if !response.status().is_success() {
-            return Err(format!(
-                "MineSkin отклонил скин (HTTP {}).",
+            return Err(tr!(
+                network_mineskin_rejected_the_skin_http,
                 response.status().as_u16()
             )
             .into());
@@ -105,7 +109,7 @@ pub fn publish(skin: &mut Skin) -> Result<()> {
             }
             Step::Pending(id) => {
                 if start.elapsed() >= Duration::from_secs(75) {
-                    return Err("Время ожидания MineSkin истекло.".into());
+                    return Err(tr!(network_mineskin_request_timed_out).into());
                 }
                 std::thread::sleep(Duration::from_millis(1500));
                 request = client.get(format!("{QUEUE}/{id}"));
@@ -133,20 +137,20 @@ impl std::fmt::Debug for Link {
 impl Link {
     pub fn parse(raw: &str, nick: &str) -> Result<Self> {
         if raw.len() > 400 {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
-        let (endpoint, pair) = raw.trim().split_once('#').ok_or(INVALID)?;
-        let (player, token) = pair.split_once('.').ok_or(INVALID)?;
-        let url = Url::parse(endpoint).map_err(|_| INVALID)?;
-        let domain = url.domain().ok_or(INVALID)?;
+        let (endpoint, pair) = raw.trim().split_once('#').ok_or(invalid_message())?;
+        let (player, token) = pair.split_once('.').ok_or(invalid_message())?;
+        let url = Url::parse(endpoint).map_err(|_| invalid_message())?;
+        let domain = url.domain().ok_or(invalid_message())?;
         if !domain.contains('.')
             || endpoint != format!("https://{domain}{ENDPOINT}")
             || !valid_id(token)
         {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
         if player != nick || offline_id(player).is_err() {
-            return Err("Ник в игре не совпадает с активным профилем.".into());
+            return Err(tr!(network_your_in_game_name_does).into());
         }
         Ok(Self {
             endpoint: url,
@@ -164,13 +168,13 @@ impl Link {
         skin: &Skin,
     ) -> Result<reqwest::blocking::RequestBuilder> {
         if nick != self.player {
-            return Err("Активный профиль изменился.".into());
+            return Err(tr!(network_active_profile_changed).into());
         }
         let id = skin
             .published
             .as_deref()
             .filter(|s| valid_id(s))
-            .ok_or("Сначала создайте скин в MineSkin.")?;
+            .ok_or(tr!(network_generate_a_skin_in_mineskin))?;
         let data = json!({"player":nick,"skin":id,"model":skin.model.name()});
         Ok(client
             .post(self.endpoint.clone())
@@ -183,12 +187,12 @@ impl Link {
         let response = self
             .request(&client()?, nick, skin)?
             .send()
-            .map_err(|_| "Не удалось связаться с сервером.")?;
+            .map_err(|_| tr!(network_could_not_reach_the_server))?;
         if response.status() == StatusCode::FORBIDDEN {
-            return Err("Ссылка больше не действует. Получите новую через /lolyskin.".into());
+            return Err(tr!(network_link_expired_request_a_new).into());
         }
         if response.status() != StatusCode::ACCEPTED || body(response)?["queued"] != true {
-            return Err("Сервер не подтвердил запрос. Используйте команду для чата.".into());
+            return Err(tr!(network_the_server_did_not_confirm).into());
         }
         Ok(())
     }

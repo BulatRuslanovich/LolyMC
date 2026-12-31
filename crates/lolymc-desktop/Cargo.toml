@@ -1,4 +1,5 @@
 [package]
+license.workspace = true
 publish = false
 name = "lolymc-desktop"
 version = "0.0.2-dev"

@@ -1,4 +1,4 @@
-use super::{CHANGED, MR, archive, download_url, walk};
+use super::{MR, archive, changed_message, download_url, walk};
 use crate::{
     Result, content,
     downloads::{is_link, local_path, sha256},
@@ -53,7 +53,7 @@ pub struct Export {
 }
 fn lock(dir: &Path) -> Result<File> {
     let guard = exclusive(&local_path(dir, ".lolymc.lock")?)
-        .map_err(|e| format!("Сборка занята. Завершите игру перед экспортом. {e}"))?;
+        .map_err(|e| tr!(export_instance_busy_close_the_game, [e]))?;
     worlds::recover_locked(dir)?;
     content::recover_locked(dir)?;
     Ok(guard)
@@ -147,18 +147,18 @@ impl Export {
             .extension()
             .is_some_and(|s| s.eq_ignore_ascii_case("mrpack"))
         {
-            return Err("Для экспорта выберите файл с расширением .mrpack.".into());
+            return Err(tr!(export_select_a_mrpack_file_for).into());
         }
         if target.try_exists()? {
-            return Err("Такой файл уже существует. Выберите другое имя.".into());
+            return Err(tr!(export_file_already_exists_choose_another).into());
         }
-        let parent = target.parent().ok_or("Недопустимый путь экспорта.")?;
+        let parent = target.parent().ok_or(tr!(export_invalid_export_path))?;
         if parent.canonicalize()?.starts_with(self.dir.canonicalize()?) {
-            return Err("Сохраните пакет за пределами исходной сборки.".into());
+            return Err(tr!(export_save_the_pack_outside_the).into());
         }
         let release = release.trim();
         if release.is_empty() || release.len() > 100 || release.chars().any(char::is_control) {
-            return Err("Укажите версию пакета длиной до 100 символов.".into());
+            return Err(tr!(export_enter_a_pack_version_of).into());
         }
         let selected: Vec<_> = self.files.iter().filter(|f| f.included(choice)).collect();
         let size: u64 = selected
@@ -167,7 +167,7 @@ impl Export {
             .map(|v| v.size)
             .sum();
         if fs2::available_space(parent)? < size {
-            return Err("Недостаточно места для экспорта.".into());
+            return Err(tr!(export_insufficient_space_for_export).into());
         }
         let mut pending = tempfile::NamedTempFile::new_in(parent)?;
         let mut zip = ZipWriter::new(pending.as_file_mut());
@@ -176,8 +176,8 @@ impl Export {
         for (i, item) in selected.iter().enumerate() {
             cancel.check()?;
             if i % 16 == 0 {
-                report(Progress::Stage(format!(
-                    "Экспорт   {} / {}",
+                report(Progress::Stage(tr!(
+                    export_exporting,
                     i + 1,
                     selected.len()
                 )));
@@ -185,7 +185,7 @@ impl Export {
             let path = local_path(&self.dir, &item.path)?;
             let meta = path.symlink_metadata()?;
             if !meta.is_file() || is_link(&meta) || meta.len() != item.size {
-                return Err(CHANGED.into());
+                return Err(changed_message().into());
             }
             let mut file = File::open(path)?;
             let mut check = Sha256::new();
@@ -215,7 +215,7 @@ impl Export {
             if file.read(&mut buffer[..1])? != 0
                 || format!("{:x}", check.finalize()) != item.checksum.hex()
             {
-                return Err(CHANGED.into());
+                return Err(changed_message().into());
             }
             if let Some(url) = &item.url {
                 files.push(ModrinthFile {
@@ -241,7 +241,7 @@ impl Export {
         zip.finish()?.sync_all()?;
         let mut check = archive::open(pending.path(), cancel)?;
         if archive::index(&mut check, MR)? != bytes {
-            return Err("Проверка записанного пакета не прошла.".into());
+            return Err(tr!(export_saved_pack_failed_verification).into());
         }
         drop(check);
         cancel.check()?;

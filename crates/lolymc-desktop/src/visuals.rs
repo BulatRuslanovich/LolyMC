@@ -3,7 +3,7 @@
 //! cannot change what the user confirmed.
 use crate::{
     App, Msg, Page,
-    ui::{LILAC, MUTED, action, bold, note},
+    ui::{action, bold, colors, note},
 };
 use iced::{
     Alignment, Element, Fill, Task, border, color,
@@ -274,10 +274,9 @@ impl App {
             Add if self.page == Page::Profiles => {
                 let nick = self.visuals.nick.trim();
                 if offline_id(nick).is_err() {
-                    self.visuals.error = "Ник должен содержать от 1 до 16 латинских букв, цифр или знаков подчёркивания.".into();
+                    self.visuals.error = tr!(visuals_use_1_16_latin_letters).into();
                 } else if self.data.profiles.iter().any(|existing| existing == nick) {
-                    self.visuals.error =
-                        "Такой профиль уже есть. Его можно выбрать в списке.".into();
+                    self.visuals.error = tr!(visuals_this_profile_already_exists_select).into();
                 } else {
                     let mut next = self.data.clone();
                     next.nick = nick.to_owned();
@@ -304,7 +303,7 @@ impl App {
                     return Task::perform(
                         async move {
                             let file = rfd::AsyncFileDialog::new()
-                                .set_title("Изображение профиля или сборки")
+                                .set_title(tr!(visuals_profile_or_instance_image))
                                 .add_filter("PNG, JPEG", &["png", "jpg", "jpeg"])
                                 .pick_file()
                                 .await;
@@ -383,7 +382,7 @@ impl App {
             .unwrap_or('?')
             .to_ascii_uppercase()
             .to_string();
-        container(text(letter).size(edge / 2).color(LILAC))
+        container(text(letter).size(edge / 2).color(colors().accent))
             .center_x(edge)
             .center_y(edge)
             .style(move |_| {
@@ -399,14 +398,14 @@ impl App {
             controls = controls.push(text(&self.visuals.error).color(color!(0xffbc8a)).size(15));
         }
         if self.visuals.saving {
-            return controls.push(note("Сохранение…")).into();
+            return controls.push(note(tr!(visuals_saving))).into();
         }
         if self.visuals.reading {
             return controls
                 .push(
                     row![
-                        note("Читаем изображение…"),
-                        action("Отмена", Msg::Visuals(Action::Discard), false)
+                        note(tr!(visuals_reading_image)),
+                        action(tr!(content_cancel), Msg::Visuals(Action::Discard), false)
                     ]
                     .spacing(10)
                     .align_y(Alignment::Center),
@@ -417,14 +416,14 @@ impl App {
             let actions = row![
                 action(
                     if self.visuals.preview.is_some() {
-                        "Сохранить изображение"
+                        tr!(visuals_save_image)
                     } else {
-                        "Подтвердить"
+                        tr!(visuals_confirm)
                     },
                     Msg::Visuals(Action::Confirm),
                     true
                 ),
-                action("Отмена", Msg::Visuals(Action::Discard), false)
+                action(tr!(content_cancel), Msg::Visuals(Action::Discard), false)
             ]
             .spacing(10);
             if let Some(handle) = self.visuals.image.clone() {
@@ -437,18 +436,18 @@ impl App {
                 controls = controls.push(avatar_picture(handle, 112));
             } else {
                 controls = controls.push(note(if avatar {
-                    "Убрать аватар этого профиля?"
+                    tr!(visuals_remove_this_profile_s_avatar)
                 } else {
-                    "Вернуть стандартную обложку?"
+                    tr!(visuals_restore_default_cover)
                 }));
             }
             return controls.push(actions).into();
         }
         let mut buttons = row![action(
             if avatar {
-                "Выбрать аватар"
+                tr!(visuals_choose_avatar)
             } else {
-                "Выбрать обложку"
+                tr!(visuals_choose_cover)
             },
             Msg::Visuals(Action::Pick),
             false
@@ -464,12 +463,13 @@ impl App {
                 controls = controls.push(text(message).size(14).color(color!(0xffbc8a)))
             }
             if !matches!(value, Ok(None)) {
-                buttons = buttons.push(action("Сбросить", Msg::Visuals(Action::Reset), false));
+                buttons =
+                    buttons.push(action(tr!(packs_reset), Msg::Visuals(Action::Reset), false));
             }
         }
         controls
             .push(buttons)
-            .push(note("Можно перетащить PNG или JPEG до 16 МиБ."))
+            .push(note(tr!(visuals_drop_a_png_or_jpeg)))
             .into()
     }
 
@@ -478,7 +478,7 @@ impl App {
         let active = row![
             self.avatar(&self.data.nick, 68),
             column![
-                text("Активный профиль").size(14).color(LILAC),
+                text(tr!(ui_active_profile)).size(14).color(colors().accent),
                 bold(&self.data.nick, 22)
             ]
             .spacing(5)
@@ -489,9 +489,9 @@ impl App {
         .align_y(Alignment::Center);
         let mut list = column![
             row![
-                bold("Профили", 28),
+                bold(tr!(ui_profiles), 28),
                 space::horizontal(),
-                action("К библиотеке", Msg::Go(Page::Library), false)
+                action(tr!(content_library), Msg::Go(Page::Library), false)
             ]
             .align_y(Alignment::Center),
             panel(active),
@@ -502,22 +502,35 @@ impl App {
             && !entry.overrides.profile.is_empty()
         {
             list = list.push(
-                text(format!(
-                    "У сборки «{}» закреплён профиль {}. Его можно изменить в параметрах сборки.",
-                    entry.name, entry.overrides.profile
+                text(tr!(
+                    visuals_instance_uses_the_pinned_profile,
+                    entry.name,
+                    entry.overrides.profile
                 ))
-                .color(LILAC)
+                .color(colors().accent)
                 .size(15),
             );
         }
-        list = list.push(panel(column![
-            heading(crate::icons::Glyph::Plus,"Новый профиль"),
-            row![field("Игровой ник", &self.visuals.nick).on_input(|s| Msg::Visuals(Action::Nick(s))).on_submit(Msg::Visuals(Action::Add)),
-                action("Создать и выбрать", Msg::Visuals(Action::Add), true)].spacing(12),
-            note("Каждому нику соответствует свой локальный UUID. При смене ника могут измениться инвентарь и права на сервере.")
-        ].spacing(12)));
+        list = list.push(panel(
+            column![
+                heading(crate::icons::Glyph::Plus, tr!(visuals_new_profile)),
+                row![
+                    field(tr!(ui_player_name), &self.visuals.nick)
+                        .on_input(|s| Msg::Visuals(Action::Nick(s)))
+                        .on_submit(Msg::Visuals(Action::Add)),
+                    action(
+                        tr!(visuals_create_and_select),
+                        Msg::Visuals(Action::Add),
+                        true
+                    )
+                ]
+                .spacing(12),
+                note(tr!(visuals_each_name_has_its_own))
+            ]
+            .spacing(12),
+        ));
         if self.data.profiles.len() > 1 {
-            list = list.push(bold("Другие профили", 20));
+            list = list.push(bold(tr!(visuals_other_profiles), 20));
         }
         if self.demo && !self.visuals.error.is_empty() {
             list = list.push(text(&self.visuals.error).color(color!(0xffbc8a)).size(15));
@@ -531,10 +544,14 @@ impl App {
             list = list.push(panel(
                 row![
                     self.avatar(other, 38),
-                    text(other).color(MUTED),
+                    text(other).color(colors().muted),
                     space::horizontal(),
-                    action("Выбрать", Msg::SwitchProfile(other.clone()), false)
-                        .id(format!("profile-{other}"))
+                    action(
+                        tr!(modrinth_select),
+                        Msg::SwitchProfile(other.clone()),
+                        false
+                    )
+                    .id(format!("profile-{other}"))
                 ]
                 .align_y(Alignment::Center)
                 .spacing(12),

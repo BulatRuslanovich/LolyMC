@@ -1,5 +1,6 @@
 //! Public, read-only Modrinth API. Catalog requests are made only in response
 //! to user actions. No tokens or provider responses are persisted in instances.
+mod curseforge;
 use crate::{
     Result,
     content::{self, Input, Operation},
@@ -49,10 +50,10 @@ impl Order {
 impl fmt::Display for Order {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Relevance => "По совпадению",
-            Self::Downloads => "По загрузкам",
-            Self::Updated => "По обновлению",
-            Self::Newest => "Сначала новые",
+            Self::Relevance => tr!(catalog_relevance),
+            Self::Downloads => tr!(catalog_downloads),
+            Self::Updated => tr!(catalog_updated),
+            Self::Newest => tr!(catalog_newest),
         })
     }
 }
@@ -65,6 +66,7 @@ pub struct Details {
 
 pub struct Catalog {
     client: Client,
+    curse: Option<curseforge::Api>,
     base: Url,
     target: Target,
     cancel: Cancel,
@@ -85,22 +87,30 @@ impl Catalog {
     pub fn new(target: Target, cancel: Cancel) -> Result<Self> {
         Ok(Self {
             client: downloads::client()?,
+            curse: None,
             base: Url::parse(API)?,
             target,
             cancel,
         })
     }
 
+    pub fn curseforge(mut self, config: &Path) -> Result<Self> {
+        self.curse = Some(curseforge::Api::open(config)?);
+        Ok(self)
+    }
     fn get<T: DeserializeOwned>(&self, url: &Url) -> Result<T> {
         let data = get_bytes_cancel(&self.client, url.as_str(), MAX_JSON, &self.cancel)?;
         self.cancel.check()?;
         serde_json::from_slice(&data)
-            .map_err(|e| format!("Modrinth вернул некорректное описание. {e}").into())
+            .map_err(|e| tr!(modrinth_invalid_modrinth_metadata, [e]).into())
     }
 
     pub fn search(&self, query: &str, kind: Kind, order: Order, offset: usize) -> Result<Search> {
         if query.chars().count() > 200 || query.chars().any(char::is_control) {
-            return Err("Введите до 200 символов в одну строку.".into());
+            return Err(tr!(modrinth_enter_up_to_200_characters).into());
+        }
+        if let Some(api) = &self.curse {
+            return api.search(&self.target, &self.cancel, query, kind, order, offset);
         }
         let mut url = self.base.join("search")?;
         let facets = serde_json::to_string(&self.target.facets(kind)?)?;
@@ -122,11 +132,11 @@ impl Catalog {
 
     fn project(&self, id: &str) -> Result<Project> {
         if !valid_id(id) {
-            return Err("Некорректный идентификатор проекта Modrinth.".into());
+            return Err(tr!(modrinth_invalid_modrinth_project_id).into());
         }
         let mut project: Project = self.get(&self.base.join(&format!("project/{id}"))?)?;
         if project.id != id {
-            return Err("Modrinth вернул другой проект.".into());
+            return Err(tr!(modrinth_modrinth_returned_another_project).into());
         }
         project.kind()?;
         // Never keep a large Markdown document alive for a whole dependency graph.
@@ -136,6 +146,9 @@ impl Catalog {
     }
 
     pub fn details(&self, id: &str) -> Result<Details> {
+        if let Some(api) = &self.curse {
+            return api.details(&self.target, &self.cancel, id);
+        }
         let project = self.project(id)?;
         let loaders = self.target.loaders(project.kind()?)?;
         let mut url = self.base.join(&format!("project/{id}/version"))?;
@@ -156,11 +169,11 @@ impl Catalog {
 
     fn pinned(&self, id: &str) -> Result<Selection> {
         if !valid_id(id) {
-            return Err("Некорректный идентификатор версии Modrinth.".into());
+            return Err(tr!(modrinth_invalid_modrinth_version_id).into());
         }
         let version: Version = self.get(&self.base.join(&format!("version/{id}"))?)?;
         if version.id != id {
-            return Err("Modrinth вернул другую версию зависимости.".into());
+            return Err(tr!(modrinth_modrinth_returned_a_different_dependency).into());
         }
         let project = self.project(&version.project_id)?;
         Ok(self.target.select(&project, version)?)
@@ -192,11 +205,9 @@ impl Catalog {
                         }
                     };
                     if !previews && !file.stable() {
-                        return Err(format!(
-                            "Для {} нужна тестовая версия. Разрешите бета- и альфа-версии.",
-                            file.title
-                        )
-                        .into());
+                        return Err(
+                            tr!(modrinth_requires_a_prerelease_enable_beta, file.title).into()
+                        );
                     }
                     answer = Some(file);
                 }
@@ -207,7 +218,9 @@ impl Catalog {
                         .choices
                         .into_iter()
                         .find(|f| f.stable() || previews)
-                        .ok_or_else(|| format!("Нет подходящей версии зависимости «{title}»."))?;
+                        .ok_or_else(|| {
+                            tr!(modrinth_no_compatible_version_of_dependency, [title])
+                        })?;
                     answer = Some(best);
                 }
             }
@@ -230,7 +243,7 @@ pub fn prepare(
         progress(Progress::Download(event))
     })?;
     progress(Progress::Stage(
-        "Проверяю содержимое файлов и зависимости…".into(),
+        tr!(modrinth_checking_file_contents_and_dependencies).into(),
     ));
     content::prepare_checked(root, entry, Operation::Add(inputs), cancel, |inventory| {
         Ok(plan.check_inventory(inventory)?)
@@ -251,7 +264,7 @@ fn cache(
         if let Some(size) = files.insert(artifact.path.clone(), artifact)
             && size.size != artifact.size
         {
-            return Err("Несовпадение размеров в каталоге Modrinth.".into());
+            return Err(tr!(modrinth_catalog_file_sizes_disagree).into());
         }
     }
     let missing = downloads::missing(

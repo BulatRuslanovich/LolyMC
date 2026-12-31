@@ -41,12 +41,12 @@ pub(super) struct Description {
 fn read(path: &Path) -> Result<Vec<u8>> {
     let meta = path.symlink_metadata()?;
     if !meta.is_file() || is_link(&meta) || meta.len() > LIMIT {
-        return Err(format!("Ожидается обычный файл до 2 МиБ — {}", path.display()).into());
+        return Err(tr!(foreign_expected_a_regular_file_up, path.display()).into());
     }
     let mut bytes = vec![];
     File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > LIMIT {
-        return Err("Слишком большой файл параметров.".into());
+        return Err(tr!(foreign_settings_file_too_large).into());
     }
     Ok(bytes)
 }
@@ -60,7 +60,7 @@ pub(super) fn check_dir(path: &Path) -> Result<()> {
         || is_link(&info)
         || !info.is_dir()
     {
-        return Err("Укажите полный путь к обычной папке сборки.".into());
+        return Err(tr!(foreign_enter_a_full_path_to).into());
     }
     Ok(())
 }
@@ -75,12 +75,11 @@ impl Metadata {
             .and_then(|v| v.to_str())
             .is_some_and(|s| matches!(s, ".minecraft" | "minecraft"))
         {
-            chosen.parent().ok_or("Не найдена папка сборки.")?
+            chosen
+                .parent()
+                .ok_or(tr!(foreign_instance_folder_missing))?
         } else {
-            return Err(
-                "Выберите отдельную сборку с instance.cfg и папкой .minecraft или minecraft."
-                    .into(),
-            );
+            return Err(tr!(foreign_choose_an_instance_with_instance).into());
         };
         check_dir(parent)?;
         let directory = if chosen != parent {
@@ -90,14 +89,11 @@ impl Metadata {
             let plain = local_path(parent, "minecraft")?;
             match (hidden.is_dir(), plain.is_dir()) {
                 (true, true) => {
-                    return Err(
-                        "Найдены обе папки игры. Выберите .minecraft или minecraft отдельно."
-                            .into(),
-                    );
+                    return Err(tr!(foreign_both_game_folders_found_choose).into());
                 }
                 (true, false) => hidden,
                 (false, true) => plain,
-                _ => return Err("Нет игровой папки .minecraft или minecraft.".into()),
+                _ => return Err(tr!(foreign_no_minecraft_or_minecraft_game).into()),
             }
         };
         check_dir(&directory)?;
@@ -123,22 +119,19 @@ impl Metadata {
         let fallback = parent
             .file_name()
             .and_then(|v| v.to_str())
-            .unwrap_or("Сборка");
+            .unwrap_or(tr!(foreign_instance));
         let doc = std::str::from_utf8(cfg)
-            .map_err(|_| "Не удалось прочитать имя и параметры сборки.".to_string())
+            .map_err(|_| tr!(foreign_could_not_read_instance_name).to_string())
             .and_then(|cfg| multimc(cfg, pack, fallback));
         match doc {
             Ok(doc) => {
                 let mut notes = Vec::new();
                 let entry = if !doc.unsupported_components.is_empty() {
-                    notes.push(
-                        "Для нестандартных компонентов доступно только сохранение личных данных."
-                            .into(),
-                    );
+                    notes.push(tr!(foreign_instances_with_custom_components_only).into());
                     notes.extend(
                         doc.unsupported_components
                             .iter()
-                            .map(|name| format!("Пропущен компонент {}", clean_name(name))),
+                            .map(|name| tr!(foreign_skipped_component, clean_name(name))),
                     );
                     None
                 } else {
@@ -160,7 +153,7 @@ impl Metadata {
             Err(err) => Description {
                 name: clean_name(fallback),
                 entry: None,
-                notes: vec![err, "Можно скопировать миры и скриншоты отдельно.".into()],
+                notes: vec![err, tr!(foreign_you_can_copy_worlds_and).into()],
                 icon: None,
             },
         }
@@ -193,7 +186,7 @@ pub(super) fn filter_settings(
         skipped.insert(path.to_owned());
     }
     if !skipped.is_empty() {
-        notes.push(format!("Пропущено файлов настроек — {}. Возможны данные входа, команды, двоичные данные или размер больше 2 МиБ.",skipped.len()));
+        notes.push(tr!(foreign_settings_files_skipped_they_may, skipped.len()));
         inventory.exclude(skipped);
     }
     Ok(accepted)

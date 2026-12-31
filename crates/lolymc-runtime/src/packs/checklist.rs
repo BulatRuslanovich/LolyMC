@@ -19,7 +19,9 @@ use std::{
 };
 
 const MAX_LIST: u64 = 32 * 1024 * 1024;
-const INVALID: &str = "Некорректный список недостающих файлов. Сохраните его ещё раз.";
+fn invalid_message() -> &'static str {
+    tr!(checklist_invalid_missing_file_list_save)
+}
 
 #[derive(Serialize, Deserialize)]
 struct LocalFile {
@@ -66,7 +68,7 @@ impl Plan {
 
     pub(super) fn save_pending(&self, root: &Path, waiting: &BTreeSet<usize>) -> Result<PathBuf> {
         let path = self.journal(root)?;
-        fs::create_dir_all(path.parent().ok_or("Нет папки журнала.")?)?;
+        fs::create_dir_all(path.parent().ok_or(tr!(checklist_missing_journal_folder))?)?;
         let mut doc = Checklist {
             schema: 2,
             pack: self.description.name.clone(),
@@ -109,7 +111,7 @@ impl Plan {
         }
         let bytes = serde_json::to_vec_pretty(&doc)?;
         if bytes.len() as u64 > MAX_LIST {
-            return Err("Слишком большой список файлов.".into());
+            return Err(tr!(checklist_file_list_too_large).into());
         }
         atomic_write(&path, &bytes)?;
         Ok(path)
@@ -133,16 +135,16 @@ impl Plan {
         }
         let meta = path.symlink_metadata()?;
         if !meta.is_file() || is_link(&meta) || meta.len() > MAX_LIST {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
         let mut bytes = vec![];
         File::open(path)?
             .take(MAX_LIST + 1)
             .read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_LIST {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
-        let doc: Checklist = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+        let doc: Checklist = serde_json::from_slice(&bytes).map_err(|_| invalid_message())?;
         if doc.schema != 2
             || doc.sha256 != self.checksum.hex()
             || doc.approved.len() > MAX_ENTRIES
@@ -155,7 +157,7 @@ impl Plan {
                     || !Checksum::Sha256(file.sha256.clone()).valid()
             })
         {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
         Ok(Some(doc))
     }
@@ -167,7 +169,7 @@ impl Plan {
         let folder = std::path::absolute(folder)?;
         let meta = folder.symlink_metadata()?;
         if is_link(&meta) || !meta.is_dir() {
-            return Err("Выберите обычную папку с файлами модпака.".into());
+            return Err(tr!(checklist_choose_a_regular_folder_containing).into());
         }
         let mut next = self.clone();
         let mut choices = BTreeMap::new();
@@ -194,10 +196,7 @@ impl Plan {
             }
             let manual = self.prepare_manual(i, &path, cancel)?;
             if prior.is_some_and(|p| p.sha256 != manual.checksum.hex()) {
-                return Err(format!(
-                    "Выбранный ранее файл изменился — {name}. Проверьте его вручную."
-                )
-                .into());
+                return Err(tr!(checklist_previously_selected_file_changed_check, [name]).into());
             }
             next.manual.insert(i, manual);
             count += 1;

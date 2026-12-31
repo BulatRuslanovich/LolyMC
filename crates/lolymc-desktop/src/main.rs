@@ -1,5 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+extern crate lolymc_core;
+use lolymc_core::i18n;
 mod art;
 mod artwork;
 mod brand;
@@ -19,6 +22,7 @@ mod skins;
 mod thumbnails;
 mod transfer;
 mod ui;
+mod updates;
 mod visuals;
 mod worlds;
 use forms::{Change, Form};
@@ -42,6 +46,12 @@ fn main() -> iced::Result {
                 ])
             } else {
                 app.refresh_visuals()
+            };
+            app.apply_preferences();
+            let task = if app.data.check_updates {
+                Task::batch([task, app.check_update()])
+            } else {
+                task
             };
             (app, task)
         },
@@ -97,6 +107,9 @@ enum Msg {
     Scrolled(f32),
     Reveal(f32),
     Link(String),
+    CheckUpdate,
+    Checked(Result<lolymc_core::releases::Update, String>),
+    OpenReleases,
     Thumbnails(Vec<(String, Option<iced::widget::image::Handle>)>),
     Placeholder(u64),
     LogBatch(VecDeque<String>),
@@ -128,6 +141,8 @@ enum Msg {
     Chosen(Page, &'static str, Option<Change>),
     Back,
     Focus(bool),
+    WindowFocused,
+    MotionPreference(u64, bool),
     Play,
     Cancel,
     Progress(Progress),
@@ -135,6 +150,7 @@ enum Msg {
 }
 
 struct App {
+    updates: updates::State,
     installer: installer::Installer,
     content: content::State,
     worlds: worlds::State,
@@ -164,6 +180,8 @@ struct App {
     favorites: bool,
     job: Option<Cancel>,
     running: bool,
+    motion_request: u64,
+    system_reduced_motion: bool,
     progress: Option<f32>,
     status: String,
     logs: VecDeque<String>,
@@ -178,7 +196,7 @@ impl App {
             Ok(app) => app,
             Err(e) => {
                 let mut app = Self::empty(Library::new(String::new()));
-                app.storage_error = format!("Не удалось открыть библиотеку. {e}");
+                app.storage_error = tr!(main_could_not_open_the_library, [e]);
                 app
             }
         };
@@ -204,6 +222,7 @@ impl App {
     fn empty(data: Library) -> Self {
         let mut app = Self {
             data,
+            updates: Default::default(),
             installer: installer::Installer::default(),
             content: Default::default(),
             worlds: Default::default(),
@@ -232,6 +251,8 @@ impl App {
             favorites: false,
             job: None,
             running: false,
+            motion_request: 0,
+            system_reduced_motion: false,
             progress: None,
             status: String::new(),
             logs: VecDeque::new(),
@@ -244,10 +265,10 @@ impl App {
         app.demo = true;
         app.data.compact = std::env::args_os().any(|a| a == "--compact");
         for (i, (name, version)) in [
-            ("Тихая долина", "1.21.1"),
-            ("Северный лес", "1.20.1"),
-            ("Красные пески", "1.16.5"),
-            ("Звёздный край", "1.18.2"),
+            (tr!(main_quiet_valley), "1.21.1"),
+            (tr!(main_northern_forest), "1.20.1"),
+            (tr!(main_red_sands), "1.16.5"),
+            (tr!(main_starry_edge), "1.18.2"),
         ]
         .into_iter()
         .enumerate()
@@ -273,15 +294,18 @@ impl App {
         if !self.demo {
             self.store
                 .as_ref()
-                .ok_or("Недоступно хранилище настроек")?
+                .ok_or(tr!(main_settings_storage_unavailable))?
                 .save(&next)?
         }
+        self.apply_library(next);
+        Ok(())
+    }
+    fn apply_library(&mut self, next: Library) {
         let changed = self.data.instances != next.instances || self.data.root != next.root;
         self.data = next;
         if changed {
             self.reindex();
         }
-        Ok(())
     }
     fn rescan(&mut self) -> RuntimeResult<()> {
         if self.demo {
@@ -298,6 +322,19 @@ impl App {
         self.installer.installed = scan.installed;
         self.storage_error = scan.warnings.join("\n");
         Ok(())
+    }
+    fn apply_preferences(&self) {
+        let preview = matches!(self.page, Page::Welcome | Page::Settings);
+        ui::palette::activate(if preview {
+            self.form.appearance
+        } else {
+            self.data.appearance
+        });
+        i18n::set_english(if preview {
+            self.form.english
+        } else {
+            self.data.english
+        });
     }
     fn go(&mut self, page: Page) {
         match page {
@@ -320,10 +357,7 @@ impl App {
     }
     fn store_item(&mut self, item: Entry) -> RuntimeResult<()> {
         let mut next = self.data.clone();
-        if !self.demo {
-            let settings = item.settings(&next.defaults());
-            storage::write_record(Path::new(&settings.root), &item)?;
-        }
+        let id = item.id.clone();
         if !item.overrides.profile.is_empty() && !next.profiles.contains(&item.overrides.profile) {
             next.profiles.push(item.overrides.profile.clone());
         }
@@ -333,7 +367,13 @@ impl App {
         } else {
             next.instances.push(item)
         }
-        self.persist(next)?;
+        if !self.demo {
+            self.store
+                .as_ref()
+                .ok_or(tr!(main_settings_storage_unavailable))?
+                .save_item(&next, &id)?;
+        }
+        self.apply_library(next);
         self.scan_pins();
         Ok(())
     }
@@ -389,6 +429,7 @@ impl App {
                 key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
                 ..
             }) if status == iced::event::Status::Captured => Some(Msg::EscapeInput),
+            iced::Event::Window(iced::window::Event::Focused) => Some(Msg::WindowFocused),
             iced::Event::Window(iced::window::Event::FileDropped(path)) => Some(Msg::Dropped(path)),
             iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key: iced::keyboard::Key::Named(key),
@@ -458,6 +499,7 @@ impl App {
                 Task::none()
             }
         });
+        self.apply_preferences();
         let mut tasks = vec![task, self.sync_skin()];
         if before.page != self.page || page_turn {
             self.visuals.discard();
@@ -505,7 +547,7 @@ impl App {
                     | Msg::Visuals(visuals::Action::Add | visuals::Action::Confirm)
             )
         {
-            return Err("Дождитесь сохранения изменений в библиотеке.".into());
+            return Err(tr!(main_wait_for_the_library_changes).into());
         }
         if self.page == Page::Welcome && matches!(msg, Msg::Find | Msg::Go(_) | Msg::Rescan) {
             return Ok(Task::none());
@@ -520,6 +562,9 @@ impl App {
                 | Msg::Placeholder(_)
                 | Msg::Scrolled(_)
                 | Msg::Reveal(_)
+                | Msg::Checked(_)
+                | Msg::WindowFocused
+                | Msg::MotionPreference(..)
                 | Msg::Focus(_)
                 | Msg::LogBatch(_)
         ) {
@@ -527,6 +572,9 @@ impl App {
         }
         match msg {
             Msg::Thumbnails(values) => self.thumbnails.complete(values),
+            Msg::CheckUpdate => return Ok(self.check_update()),
+            Msg::Checked(result) => self.updates = updates::State::Done(result),
+            Msg::OpenReleases => lolymc_runtime::updates::open_releases()?,
             Msg::Link(url) => lolymc_runtime::external::open_url(&url)?,
             Msg::Placeholder(id) => self.loading.show(id),
             Msg::Scrolled(y) => self.view_state.y = y,
@@ -591,6 +639,20 @@ impl App {
                 }
                 _ => self.go(Page::Library),
             },
+            Msg::WindowFocused => {
+                self.motion_request = self.motion_request.wrapping_add(1);
+                let request = self.motion_request;
+                return Ok(Task::perform(
+                    lolymc_runtime::visuals::system_reduced_motion(),
+                    move |reduced| Msg::MotionPreference(request, reduced),
+                ));
+            }
+            Msg::MotionPreference(request, reduced) => {
+                if request == self.motion_request {
+                    self.system_reduced_motion = reduced;
+                    self.apply_motion();
+                }
+            }
             Msg::Focus(reverse) => {
                 return Ok(if reverse {
                     iced::widget::operation::focus_previous()
@@ -649,7 +711,7 @@ impl App {
                     return Ok(self.drop_pack(paths.remove(0)));
                 }
                 if self.current().is_none() {
-                    self.storage_error = "Выберите сборку для добавления модов или ресурсов".into();
+                    self.storage_error = tr!(main_choose_an_instance_to_add).into();
                 } else if !paths.is_empty() {
                     return Ok(self.drop_content(paths));
                 }
@@ -659,7 +721,7 @@ impl App {
                 return Ok(Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Папка данных LolyMC")
+                            .set_title(tr!(main_lolymc_data_folder))
                             .pick_folder()
                             .await
                             .and_then(|f| f.path().to_str().map(|p| Change::Root(p.to_string())))
@@ -722,7 +784,7 @@ impl App {
                 return Ok(Task::perform(rx, move |result| {
                     Msg::Scanned(
                         revision,
-                        result.unwrap_or_else(|_| Err("Проверка прервана".into())),
+                        result.unwrap_or_else(|_| Err(tr!(content_check_interrupted).into())),
                     )
                 }));
             }
@@ -749,7 +811,7 @@ impl App {
             Msg::SwitchProfile(nick) => {
                 if self.data.profiles.contains(&nick) {
                     lolymc_core::launch::offline_id(&nick)
-                        .map_err(|_| "Проверьте ник игрока. Допустимы 1–16 латинских букв, цифр или знаков подчёркивания.")?;
+                        .map_err(|_| tr!(main_check_your_player_name_use))?;
                     let mut next = self.data.clone();
                     next.nick = nick;
                     self.persist(next)?;
@@ -799,7 +861,7 @@ impl App {
             Msg::Cancel if self.can_cancel() => {
                 if let Some(cancel) = &self.job {
                     cancel.request();
-                    self.status = "Отмена…".into()
+                    self.status = tr!(content_cancelling).into()
                 }
             }
             Msg::Cancel => {}
@@ -809,7 +871,9 @@ impl App {
                     self.report(Progress::Log(line));
                 }
             }
-            Msg::Finished(result) => self.finish_job(result, "Игра завершена", "Ошибка запуска"),
+            Msg::Finished(result) => {
+                self.finish_job(result, tr!(main_game_closed), tr!(diagnostics_launch_error))
+            }
         }
         Ok(Task::none())
     }

@@ -5,8 +5,12 @@ use crate::{storage::new_id, worlds::rename_new};
 use std::io::Write;
 
 const JOURNAL: &str = ".lolymc-content/journal.json";
-const CHANGED: &str = "Файл изменился после проверки. Повторите операцию.";
-const INVALID: &str = "Повреждён журнал изменений модов. Проверьте папку .lolymc-content.";
+fn changed_message() -> &'static str {
+    tr!(transaction_file_changed_after_the_check)
+}
+fn invalid_message() -> &'static str {
+    tr!(transaction_corrupt_mod_transaction_journal_check)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Record {
@@ -57,7 +61,7 @@ impl FileInfo {
             Some(self.size),
             cancel,
         )? {
-            return Err(format!("{CHANGED} {}", path.display()).into());
+            return Err(format!("{} {}", changed_message(), path.display()).into());
         }
         Ok(())
     }
@@ -90,7 +94,7 @@ impl Delta {
             || self.old.len().max(self.new.len()) > MAX_FILES
             || self.old.is_empty() && self.new.is_empty()
         {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
         for (path, info) in self.old.iter().chain(&self.new) {
             if Kind::parse(path).is_none()
@@ -102,7 +106,7 @@ impl Delta {
                         || !Checksum::Sha256(r.sha256.clone()).valid()
                 })
             {
-                return Err(INVALID.into());
+                return Err(invalid_message().into());
             }
         }
         let mut originals = BTreeSet::new();
@@ -113,7 +117,7 @@ impl Delta {
                 || self.new.contains_key(old)
                 || !originals.insert(old)
             {
-                return Err(INVALID.into());
+                return Err(invalid_message().into());
             }
         }
         Ok(())
@@ -180,7 +184,7 @@ impl Registry {
                 Kind::parse(path).is_none() || !Checksum::Sha256(file.sha256.clone()).valid()
             })
         {
-            return Err(INVALID.into());
+            return Err(invalid_message().into());
         }
         if let Some(undo) = &state.undo {
             undo.validate()?;
@@ -190,7 +194,7 @@ impl Registry {
 }
 
 fn parent(path: &Path) -> Result<()> {
-    fs::create_dir_all(path.parent().ok_or(INVALID)?)?;
+    fs::create_dir_all(path.parent().ok_or(invalid_message())?)?;
     Ok(())
 }
 
@@ -217,9 +221,7 @@ pub fn recover_locked(dir: &Path) -> Result<()> {
                 // to roll back, but any original must still be restored below.
                 if target.try_exists()? {
                     info.verify(&target, &cancel).map_err(|why| {
-                        format!(
-                            "Откат остановлен. Сохраните изменённый файл {path} вне сборки и повторите проверку. {why}"
-                        )
+                        tr!(transaction_rollback_stopped_save_the_changed, [path, why])
                     })?;
                     parent(&pending)?;
                     rename_new(&target, &pending)?;
@@ -232,9 +234,7 @@ pub fn recover_locked(dir: &Path) -> Result<()> {
             if backup.try_exists()? {
                 info.verify(&backup, &cancel)?;
                 if target.try_exists()? {
-                    return Err(format!(
-                        "Невозможно восстановить {path}. Переместите существующий файл вне сборки и повторите проверку."
-                    ).into());
+                    return Err(tr!(transaction_cannot_restore_move_the_existing, [path]).into());
                 }
                 parent(&target)?;
                 rename_new(&backup, &target)?;
@@ -258,7 +258,7 @@ pub fn recover_locked(dir: &Path) -> Result<()> {
 
 fn stage(source: &Source, target: &Path, info: &FileInfo, cancel: &Cancel) -> Result<()> {
     if file_size(&source.path)? != info.size {
-        return Err(CHANGED.into());
+        return Err(changed_message().into());
     }
     parent(target)?;
     let mut input = File::open(&source.path)?.take(info.size + 1);
@@ -280,7 +280,7 @@ fn stage(source: &Source, target: &Path, info: &FileInfo, cancel: &Cancel) -> Re
     if let Some(expected) = &source.checksum
         && !matches_file(target, expected, Some(info.size), cancel)?
     {
-        return Err("Загруженный файл не совпадает с контрольной суммой поставщика.".into());
+        return Err(tr!(transaction_downloaded_file_does_not_match).into());
     }
     Ok(())
 }
@@ -297,7 +297,7 @@ pub(super) fn commit(
     fs::create_dir_all(&parent_dir)?;
     let bytes: u64 = delta.new.values().map(|f| f.size).sum();
     if fs2::available_space(dir)? < bytes {
-        return Err("Недостаточно места для установки файлов".into());
+        return Err(tr!(transaction_insufficient_space_to_install_files).into());
     }
     let mut next = state.clone();
     let stash = local_path(dir, &format!(".lolymc-content/{}", delta.id))?;
@@ -308,7 +308,7 @@ pub(super) fn commit(
             parent(&delta.backup(dir, path)?)?;
         }
         for (path, info) in &delta.new {
-            let source = sources.get(path).ok_or(INVALID)?;
+            let source = sources.get(path).ok_or(invalid_message())?;
             stage(source, &delta.pending(dir, path)?, info, cancel)?;
             next.files.insert(path.clone(), info.record());
         }
@@ -340,7 +340,7 @@ pub(super) fn commit(
         write_doc(dir, STATE, &next)
     })();
     if let Err(e) = result {
-        recover_locked(dir).map_err(|why| format!("{e} Не удалось завершить откат. {why}"))?;
+        recover_locked(dir).map_err(|why| tr!(transaction_rollback_could_not_finish, [e, why]))?;
         return Err(e);
     }
     // A leftover journal now references the committed state, so recovery is a no-op.

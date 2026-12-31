@@ -105,7 +105,7 @@ impl App {
                 let result = data
                     .instances
                     .get(selected)
-                    .ok_or_else(|| "Выберите сборку в библиотеке.".to_owned())
+                    .ok_or_else(|| tr!(relocate_choose_an_instance_in_the).to_owned())
                     .and_then(|entry| {
                         Preview::active(&data, entry, &cancel)
                             .map(Arc::new)
@@ -127,10 +127,10 @@ impl App {
             return Task::none();
         };
         if op != Operation::Restore && self.current() != Some(preview.entry()) {
-            self.relocate.error = "Выбрана другая сборка. Сначала обновите страницу.".into();
+            self.relocate.error = tr!(relocate_another_instance_is_selected_refresh).into();
             return Task::none();
         }
-        let cancel = self.begin_task(format!("Проверяем файлы «{}»…", preview.entry().name));
+        let cancel = self.begin_task(tr!(relocate_checking_files_for, preview.entry().name));
         self.relocate.active = Some(op.clone());
         self.relocate.error.clear();
         task(move |send| {
@@ -149,7 +149,7 @@ impl App {
     }
 
     fn relocate_failed(&mut self, error: String) {
-        self.finish_job(Err(error), "", "Не удалось изменить расположение");
+        self.finish_job(Err(error), "", tr!(relocate_could_not_change_location));
         self.relocate.active = None;
         self.relocate.pending = self.relocate.trash.then_some(Operation::Restore);
         self.relocate.error.clone_from(&self.status);
@@ -164,8 +164,8 @@ impl App {
             Action::Progress(p) if state.active.is_some() => {
                 if self.job.as_ref().is_some_and(|job| job.check().is_ok()) {
                     self.progress = Some(p.done as f32 / p.total.max(1) as f32);
-                    self.status = format!(
-                        "Копируем и проверяем файлы    {} из {}",
+                    self.status = tr!(
+                        relocate_copying_and_verifying_files_of,
                         crate::installer::size(p.done),
                         crate::installer::size(p.total)
                     );
@@ -175,19 +175,20 @@ impl App {
                 if state.active.is_some() && !state.publishing && !state.finalizing =>
             {
                 let ready = result.and_then(|value| {
-                    Arc::try_unwrap(value).map_err(|_| "Операция уже обрабатывается.".to_owned())
+                    Arc::try_unwrap(value)
+                        .map_err(|_| tr!(relocate_operation_already_in_progress).to_owned())
                 });
                 match ready {
                     Err(error) => self.relocate_failed(error),
                     Ok(job) => {
                         let Some(store) = self.store.clone() else {
-                            self.relocate_failed("Недоступны настройки библиотеки.".into());
+                            self.relocate_failed(tr!(relocate_library_settings_unavailable).into());
                             return Task::none();
                         };
                         let mut data = self.data.clone();
                         state.publishing = true;
                         self.progress = None;
-                        self.status = "Проверяем расположение файлов и сохраняем настройки…".into();
+                        self.status = tr!(relocate_checking_file_locations_and_saving).into();
                         return task(move |send| match job.commit(&store, &mut data) {
                             Ok(completion) => {
                                 let _ = send.unbounded_send(Action::Published(Ok(Arc::new(data))));
@@ -208,7 +209,7 @@ impl App {
                     Ok(data) => {
                         self.data = Arc::unwrap_or_clone(data);
                         state.finalizing = true;
-                        self.status = "Завершаем перенос данных…".into();
+                        self.status = tr!(relocate_finishing_transfer).into();
                         self.reindex();
                         self.scan_pins();
                         self.visuals.invalidate();
@@ -230,14 +231,11 @@ impl App {
                     state.completed_id = state.preview.as_ref().map(|plan| plan.entry().id.clone());
                 }
                 let message = match op {
-                    Operation::Move(root) => format!(
-                        "Сборка «{name}» перенесена в папку данных {}.",
-                        root.display()
-                    ),
-                    Operation::Trash => format!(
-                        "Сборка «{name}» в корзине. Её можно восстановить вместе с мирами и настройками."
-                    ),
-                    Operation::Restore => format!("Сборка «{name}» вернулась в библиотеку."),
+                    Operation::Move(root) => {
+                        tr!(relocate_instance_moved_to_the_data, [name], root.display())
+                    }
+                    Operation::Trash => tr!(relocate_instance_is_in_the_trash, [name]),
+                    Operation::Restore => tr!(relocate_instance_restored_to_the_library, [name]),
                 };
                 state.success.clone_from(&message);
                 state.preview = None;
@@ -284,7 +282,7 @@ impl App {
                 return Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Выберите новую папку данных LolyMC")
+                            .set_title(tr!(relocate_choose_a_new_lolymc_data))
                             .pick_folder()
                             .await
                             .map(|p| p.path().to_owned())

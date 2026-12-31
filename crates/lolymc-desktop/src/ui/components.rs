@@ -1,5 +1,5 @@
 //! Reusable form controls, section panels and empty states.
-use super::{BASE, GREEN, INK, LILAC, MEDIUM, MUTED, Motif, OUTLINE, PANEL, WARN, bold, note};
+use super::{GREEN, INK, MEDIUM, Motif, WARN, bold, colors, note};
 use crate::{
     Msg,
     control::{Control, Style},
@@ -12,20 +12,22 @@ use iced::{
 use std::{borrow::Borrow, sync::LazyLock};
 
 pub fn theme(_: &crate::App) -> Theme {
-    static THEME: LazyLock<Theme> = LazyLock::new(|| {
-        Theme::custom(
-            "LolyMC",
-            iced::theme::Palette {
-                background: BASE,
-                text: INK,
-                primary: LILAC,
-                success: GREEN,
-                warning: WARN,
-                danger: color!(0xff9199),
-            },
-        )
+    static THEMES: LazyLock<[Theme; 3]> = LazyLock::new(|| {
+        super::palette::ALL.map(|c| {
+            Theme::custom(
+                "LolyMC",
+                iced::theme::Palette {
+                    background: c.base,
+                    text: INK,
+                    primary: c.accent,
+                    success: GREEN,
+                    warning: WARN,
+                    danger: color!(0xff9199),
+                },
+            )
+        })
     });
-    THEME.clone()
+    THEMES[super::palette::index()].clone()
 }
 
 pub fn field<'a>(hint: &str, value: &str) -> widget::TextInput<'a, Msg> {
@@ -34,17 +36,17 @@ pub fn field<'a>(hint: &str, value: &str) -> widget::TextInput<'a, Msg> {
         .padding([10, 12])
         .style(|_, status| {
             let color = match status {
-                text_input::Status::Focused { .. } => LILAC,
+                text_input::Status::Focused { .. } => colors().accent,
                 text_input::Status::Hovered => color!(0xa29ab6),
-                _ => OUTLINE,
+                _ => colors().outline,
             };
             text_input::Style {
-                background: color!(0x181820).into(),
+                background: colors().surface.into(),
                 border: border::rounded(8).width(1).color(color),
-                placeholder: MUTED,
+                placeholder: colors().muted,
                 value: INK,
-                icon: MUTED,
-                selection: color!(0x58427c),
+                icon: colors().muted,
+                selection: colors().selection,
             }
         })
 }
@@ -64,14 +66,14 @@ where
         .padding([10, 12])
         .style(|_, status| pick_list::Style {
             text_color: INK,
-            placeholder_color: MUTED,
-            handle_color: LILAC,
-            background: color!(0x191921).into(),
+            placeholder_color: colors().muted,
+            handle_color: colors().accent,
+            background: colors().surface.into(),
             border: border::rounded(8).width(1).color(
                 if matches!(status, pick_list::Status::Active) {
-                    OUTLINE
+                    colors().outline
                 } else {
-                    LILAC
+                    colors().accent
                 },
             ),
         })
@@ -82,7 +84,7 @@ pub fn panel<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
         .width(Fill)
         .padding(20)
         .style(|_| {
-            container::background(color!(0x191921))
+            container::background(colors().surface)
                 .border(border::rounded(16).width(1).color(color!(0x302f3c)))
         })
         .into()
@@ -132,7 +134,7 @@ pub fn feature<'a>(motif: Motif, content: impl Into<Element<'a, Msg>>) -> Elemen
         .style(|_| {
             container::background(
                 iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2))
-                    .add_stop(0., PANEL)
+                    .add_stop(0., colors().panel)
                     .add_stop(1., color!(0x29233c)),
             )
             .border(border::rounded(16).width(1).color(color!(0x453b5d)))

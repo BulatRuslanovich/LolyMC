@@ -1,4 +1,4 @@
-use super::{CHANGED, Kind, Origin, Plan, Source, archive, origin, verify_remote};
+use super::{Kind, Origin, Plan, Source, archive, changed_message, origin, verify_remote};
 use crate::{
     Result, content,
     downloads::{self, local_path, matches_file},
@@ -25,7 +25,11 @@ fn copy(
     cancel: &Cancel,
 ) -> Result<()> {
     cancel.check()?;
-    fs::create_dir_all(target.parent().ok_or("Нет папки назначения.")?)?;
+    fs::create_dir_all(
+        target
+            .parent()
+            .ok_or(tr!(import_missing_destination_folder))?,
+    )?;
     let mut file = File::create_new(target)?;
     let mut digest = Sha256::new();
     let mut buffer = vec![0; 128 * 1024];
@@ -39,7 +43,7 @@ fn copy(
         left -= n as u64;
     }
     if source.read(&mut buffer[..1])? != 0 {
-        return Err(CHANGED.into());
+        return Err(changed_message().into());
     }
     file.sync_all()?;
     drop(file);
@@ -47,7 +51,7 @@ fn copy(
     if checksum.is_some_and(|expected| *expected != sum)
         || !matches_file(target, &sum, Some(size), cancel)?
     {
-        return Err(CHANGED.into());
+        return Err(changed_message().into());
     }
     Ok(())
 }
@@ -59,7 +63,7 @@ fn cache_path(sum: &Checksum) -> String {
 impl Plan {
     fn check_source(&self, cancel: &Cancel) -> Result<()> {
         if !matches_file(&self.path, &self.checksum, Some(self.source_size), cancel)? {
-            return Err(CHANGED.into());
+            return Err(changed_message().into());
         }
         Ok(())
     }
@@ -85,8 +89,8 @@ impl Plan {
         let log = self.save_pending(root, &waiting)?;
         self.check_source(cancel)?;
         if let Some(item) = self.files().find(|r| r.missing()) {
-            return Err(format!(
-                "Выберите файл вручную — {}. Список сохранён в {}.",
+            return Err(tr!(
+                import_select_file_manually_list_saved,
                 item.remote.label(),
                 log.display()
             )
@@ -101,12 +105,12 @@ impl Plan {
                     .expected()
                     .into_iter()
                     .next()
-                    .ok_or("Нет контрольной суммы загрузки.")?;
+                    .ok_or(tr!(import_missing_download_checksum))?;
                 let path = cache_path(&checksum);
                 let file = Artifact {
                     path: path.clone(),
                     url: url.into(),
-                    size: r.size.ok_or("Нет размера файла.")?,
+                    size: r.size.ok_or(tr!(import_missing_file_size))?,
                     checksum,
                 };
                 queue.entry(path).or_insert(file);
@@ -128,10 +132,12 @@ impl Plan {
         }
         let required = self.bytes() + missing.iter().map(|f| f.size).sum::<u64>();
         if fs2::available_space(root)? < required {
-            return Err("Недостаточно места для пакета и загрузок.".into());
+            return Err(tr!(import_insufficient_space_for_the_pack).into());
         }
         if !missing.is_empty() {
-            report(Progress::Stage("Загрузка файлов модпака".into()));
+            report(Progress::Stage(
+                tr!(import_downloading_modpack_files).into(),
+            ));
             cancel.check()?;
             let outcome = downloads::download(
                 &downloads::client()?,
@@ -177,14 +183,15 @@ impl Plan {
         } else {
             None
         };
-        let base = self.path.parent().ok_or("Нет папки пакета.")?;
+        let base = self.path.parent().ok_or(tr!(import_missing_pack_folder))?;
         let total = self.overrides.len() + self.selected.iter().filter(|v| **v).count();
         let mut done = 0;
         for (target, item) in self.overrides.iter() {
             cancel.check()?;
             if done % 32 == 0 {
-                report(Progress::Stage(format!(
-                    "Копирование файлов сборки   {done} / {total}"
+                report(Progress::Stage(tr!(
+                    import_copying_instance_files,
+                    [done, total]
                 )));
             }
             let destination = local_path(&dir, target)?;
@@ -194,7 +201,7 @@ impl Plan {
             } else {
                 let path = local_path(base, &item.source)?;
                 if !path.is_file() {
-                    return Err(CHANGED.into());
+                    return Err(changed_message().into());
                 }
                 copy(
                     File::open(path)?,
@@ -212,22 +219,23 @@ impl Plan {
         if let Some(zip) = zip
             && archive::digest(zip, cancel)? != self.checksum
         {
-            return Err(CHANGED.into());
+            return Err(changed_message().into());
         }
 
         let copy_files = (|| -> Result<()> {
             for (i, r) in self.files().enumerate().filter(|(_, r)| r.selected) {
                 cancel.check()?;
                 if done % 16 == 0 {
-                    report(Progress::Stage(format!(
-                        "Проверка содержимого   {done} / {total}"
+                    report(Progress::Stage(tr!(
+                        import_checking_contents,
+                        [done, total]
                     )));
                 }
                 cancel.check()?;
                 // A manual source can disappear or change between review and
                 // copy. Put the failing item back on the checklist.
                 waiting.insert(i);
-                let target = r.target().ok_or("Не выбран файл модпака.")?;
+                let target = r.target().ok_or(tr!(import_no_modpack_file_selected))?;
                 let destination = local_path(&dir, target)?;
                 let (path, checksum) = if let Some(local) = self.manual.get(&i) {
                     (local.path.clone(), Some(&local.checksum))
@@ -239,12 +247,12 @@ impl Plan {
                 };
                 let meta = path.symlink_metadata()?;
                 if !meta.is_file() || downloads::is_link(&meta) {
-                    return Err(CHANGED.into());
+                    return Err(changed_message().into());
                 }
                 copy(
                     File::open(path)?,
                     &destination,
-                    r.size.ok_or("Не указан размер.")?,
+                    r.size.ok_or(tr!(import_missing_size))?,
                     checksum,
                     cancel,
                 )?;
@@ -264,8 +272,9 @@ impl Plan {
         if !self.zipped {
             self.check_source(cancel)?;
         }
-        report(Progress::Stage(format!(
-            "Регистрация файлов   {done} / {total}"
+        report(Progress::Stage(tr!(
+            import_registering_files,
+            [done, total]
         )));
         content::record_import(&dir, origins, cancel)?;
         storage::write_record(stage.path(), &entry)?;

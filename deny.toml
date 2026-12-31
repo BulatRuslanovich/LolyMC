@@ -2,6 +2,7 @@
 [graph]
 targets = [
     { triple = "x86_64-pc-windows-msvc" },
+    { triple = "x86_64-pc-windows-gnu" },
     { triple = "x86_64-unknown-linux-gnu" },
 ]
 
@@ -32,7 +33,7 @@ include-dev = true
 include-build = true
 confidence-threshold = 0.95
 
-# Only the local, unpublished LolyMC packages await a project license.
+# Private workspace members carry the project license.
 [licenses.private]
 ignore = true
 

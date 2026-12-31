@@ -16,8 +16,9 @@ use std::{
 };
 
 const JOURNAL: &str = ".lolymc-relocate.json";
-const AMBIGUOUS: &str =
-    "Не удалось безопасно определить состояние сборки после прерывания. Обе копии сохранены.";
+fn ambiguous_message() -> &'static str {
+    tr!(journal_cannot_safely_determine_instance_state)
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -86,13 +87,13 @@ impl Transaction {
             return match self.op {
                 Operation::Trash => Ok(true),
                 Operation::Restore => Ok(false),
-                Operation::Move(_) => Err(AMBIGUOUS.into()),
+                Operation::Move(_) => Err(ambiguous_message().into()),
             };
         };
         let mut original = entry.clone();
         original.root.clone_from(&wanted.root);
         if &original != wanted {
-            return Err(AMBIGUOUS.into());
+            return Err(ambiguous_message().into());
         }
         let root = PathBuf::from(entry.settings(&data.defaults()).root);
         if root == self.ticket.root {
@@ -100,7 +101,7 @@ impl Transaction {
         } else if self.op == Operation::Move(root) {
             Ok(true)
         } else {
-            Err(AMBIGUOUS.into())
+            Err(ambiguous_message().into())
         }
     }
 
@@ -116,7 +117,7 @@ impl Transaction {
         } else if self.op == Operation::Trash {
             let index = ticket.index(config)?;
             if index.try_exists()? {
-                return Err(AMBIGUOUS.into());
+                return Err(ambiguous_message().into());
             }
             fs::create_dir_all(index.parent().unwrap())?;
             fs::create_dir_all(local_path(&ticket.root, ".lolymc-trash")?)?;
@@ -163,11 +164,11 @@ impl Transaction {
         for (src, dst) in layout.source.paths(backups).zip(hidden.paths(backups)) {
             if !src.try_exists()? {
                 if !dst.is_dir() {
-                    return Err(AMBIGUOUS.into());
+                    return Err(ambiguous_message().into());
                 }
                 rename_new(dst, src)?;
             } else if !src.is_dir() || dst.try_exists()? {
-                return Err(AMBIGUOUS.into());
+                return Err(ambiguous_message().into());
             }
         }
         if let Some((_, stage)) = &layout.copies {
@@ -197,7 +198,7 @@ impl Transaction {
         };
         for path in live.paths(self.ticket.backups) {
             if !path.is_dir() {
-                return Err(AMBIGUOUS.into());
+                return Err(ambiguous_message().into());
             }
             if committed && layout.copies.is_some() {
                 let marker = self.marker(path)?;
@@ -234,7 +235,7 @@ pub fn recover(store: &Store, data: &Library) -> Result<()> {
         return Ok(());
     }
     if !config.join("lolymc.toml").is_file() {
-        return Err(AMBIGUOUS.into());
+        return Err(ambiguous_message().into());
     }
     let default_root = PathBuf::from(store.initial()?.root);
     let mut tx: Transaction = trash::read(&path)?;
@@ -287,17 +288,17 @@ pub(super) fn publish(
     if let Some((_, stage)) = &layout.copies {
         job.verified
             .as_ref()
-            .ok_or(AMBIGUOUS)?
+            .ok_or(ambiguous_message())?
             .verify(stage, &job.cancel)?;
     }
     let settings = config.canonicalize()?;
     for dir in layout.source.paths(tx.ticket.backups) {
         if settings.starts_with(dir.canonicalize()?) {
-            return Err("Папка настроек находится внутри сборки.".into());
+            return Err(tr!(journal_the_settings_folder_is_inside).into());
         }
     }
     if local_path(config, JOURNAL)?.try_exists()? {
-        return Err("Сначала перезапустите LolyMC для завершения предыдущей операции.".into());
+        return Err(tr!(journal_restart_lolymc_first_to_finish).into());
     }
     // Never rewrite the previous entry merely to start a transaction.
     let settings = local_path(config, "lolymc.toml")?;
@@ -310,7 +311,7 @@ pub(super) fn publish(
     // The compact layout may be forced by a command-line switch.
     saved.compact = data.compact;
     if tx.committed(&saved)? || saved != *data {
-        return Err(super::STALE.into());
+        return Err(super::stale_message().into());
     }
     job.cancel.check()?;
     tx.start(&layout, config, &default_root)?;
@@ -320,7 +321,7 @@ pub(super) fn publish(
     drop((job._source, job._sessions, job._target));
     let result = tx.apply(&layout, config, &default_root).and_then(|_| {
         if fs::read_to_string(&settings)? != previous {
-            return Err(super::STALE.into());
+            return Err(super::stale_message().into());
         }
         store.save(&next)
     });
@@ -329,10 +330,7 @@ pub(super) fn publish(
             if let Some(temp) = job.stage.take() {
                 let _ = temp.keep();
             }
-            return Err(format!(
-                "{err}. Не удалось завершить откат — {rollback}. Перезапустите LolyMC."
-            )
-            .into());
+            return Err(tr!(journal_rollback_could_not_finish_restart, [err, rollback]).into());
         }
         return Err(err);
     }
@@ -342,9 +340,7 @@ pub(super) fn publish(
     let warning = tx
         .settle(&layout, config, &default_root, true)
         .err()
-        .map(|err| {
-            format!("Данные сохранены. Для завершения операции перезапустите LolyMC. {err}")
-        });
+        .map(|err| tr!(journal_data_saved_restart_lolymc_to, [err]));
     let cleanup = job.verified.map(|snapshot| Cleanup {
         ticket: tx.ticket,
         preview: job.preview,
@@ -404,8 +400,9 @@ impl Completion {
             Ok(())
         };
         clean().map_err(|err| {
-            format!(
-                "Перенос завершён. Проверьте прежнюю копию в {} — {err}",
+            tr!(
+                journal_transfer_complete_check_the_original,
+                [err],
                 old.display()
             )
             .into()

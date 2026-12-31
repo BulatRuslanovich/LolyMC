@@ -142,7 +142,7 @@ pub fn launch_from(
         })?;
     if let Some(loader) = &entry.loader {
         if loader.kind.has_processors() {
-            progress(Progress::Stage(format!("Проверка {loader}")));
+            progress(Progress::Stage(tr!(forge_checking, [loader])));
             let installation = crate::forge::Installation::read(&root, id, loader)?;
             installation.verify(&root, cancel)?;
             installation.configure(&root, target, &mut plan)?;

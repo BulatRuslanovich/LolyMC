@@ -81,14 +81,54 @@ Function un.onInit
 done:
 FunctionEnd
 
-; Each temporary file is unique and on the target volume. Only replace
-; complete files. In particular never truncate the exe of a running launcher.
+; Back up every installed file before publishing the first one. A blocked
+; destination or a full disk must not leave a mix of old and new files.
+!macro Backup Name Old
+    ${If} ${FileExists} "$INSTDIR\${Name}"
+        GetTempFileName ${Old} "$INSTDIR"
+        IfErrors failed
+        System::Call 'kernel32::CopyFileW(w "$INSTDIR\${Name}", w "${Old}", i 0) i .r4'
+        StrCmp $4 0 failed
+    ${EndIf}
+!macroend
+
 !macro Publish Temp Name
     System::Call 'kernel32::MoveFileExW(w "${Temp}", w "$INSTDIR\${Name}", i 9) i .r4'
-    StrCmp $4 0 failed
+    StrCmp $4 0 rollback
+    StrCpy ${Temp} ""
+!macroend
+
+!macro Restore Temp Name Old
+    ; An empty source means that this particular publication succeeded.
+    ${If} ${Temp} == ""
+        ${If} ${Old} == ""
+            Delete "$INSTDIR\${Name}"
+        ${Else}
+            System::Call 'kernel32::MoveFileExW(w "${Old}", w "$INSTDIR\${Name}", i 9) i .r4'
+            ; Keep the backup on disk if another process prevents recovery.
+            StrCpy ${Old} ""
+        ${EndIf}
+    ${EndIf}
+!macroend
+
+!macro RemoveBackups
+    Delete "$R4"
+    Delete "$R5"
+    Delete "$R6"
+    Delete "$R7"
 !macroend
 
 Section
+    StrCpy $R0 ""
+    StrCpy $R1 ""
+    StrCpy $R2 ""
+    StrCpy $R3 ""
+    StrCpy $R4 ""
+    StrCpy $R5 ""
+    StrCpy $R6 ""
+    StrCpy $R7 ""
+    ReadRegStr $R8 HKCU "${KEY}" "InstallLocation"
+    ReadRegStr $R9 HKCU "${KEY}" "DisplayVersion"
     ; A missing InstallLocation is expected on first install.
     ClearErrors
     SetOutPath "$INSTDIR"
@@ -104,6 +144,10 @@ Section
     WriteUninstaller "$R3"
     IfErrors failed
 
+    !insertmacro Backup "${BIN}" $R4
+    !insertmacro Backup "NOTICES.txt" $R5
+    !insertmacro Backup "lolymc.ico" $R6
+    !insertmacro Backup "Uninstall.exe" $R7
     WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
     IfErrors failed
     !insertmacro Publish $R0 "${BIN}"
@@ -119,8 +163,22 @@ Section
     WriteRegStr HKCU "${KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
     WriteRegDWORD HKCU "${KEY}" "NoModify" 1
     WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
-    IfErrors failed done
+    IfErrors rollback
+    !insertmacro RemoveBackups
+    Goto done
+rollback:
+    !insertmacro Restore $R3 "Uninstall.exe" $R7
+    !insertmacro Restore $R2 "lolymc.ico" $R6
+    !insertmacro Restore $R1 "NOTICES.txt" $R5
+    !insertmacro Restore $R0 "${BIN}" $R4
+    ${If} $R8 == ""
+        Delete "$SMPROGRAMS\LolyMC.lnk"
+        DeleteRegKey HKCU "${KEY}"
+    ${Else}
+        WriteRegStr HKCU "${KEY}" "DisplayVersion" "$R9"
+    ${EndIf}
 failed:
+    !insertmacro RemoveBackups
     Delete "$R0"
     Delete "$R1"
     Delete "$R2"

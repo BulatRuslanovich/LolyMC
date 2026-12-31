@@ -132,9 +132,9 @@ pub fn get_bytes_cancel(client: &Client, url: &str, max: u64, cancel: &Cancel) -
                     .or_else(|| res.headers().get("X-Ratelimit-Reset"))
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.parse::<u64>().ok());
-                let when = retry.map_or_else(|| "позже".into(), |s| format!("через {s} с"));
-                let message =
-                    format!("{host} ограничил число запросов. Повторите {when} (HTTP 429)");
+                let when =
+                    retry.map_or_else(|| tr!(downloads_later).into(), |s| tr!(downloads_in_s, [s]));
+                let message = tr!(downloads_limited_requests_try_again_http, [host, when]);
                 return Err(message.into());
             }
             return Err(format!("HTTP {status} from {host}").into());

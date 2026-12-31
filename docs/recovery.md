@@ -10,6 +10,16 @@ Close Minecraft and LolyMC. Copy the settings folder and **every data folder**, 
 
 The portable ZIP includes `portable.txt`. For a standalone binary, use `--portable`. External paths stay absolute. Back up portable data under `target` before running `cargo clean`.
 
+Keep any `curseforge.key` in a private backup. Remove it from copies you share.
+
+## Recover a settings change
+
+If another copy has the library open, close it before retrying. When LolyMC detects a conflicting edit, preserve both versions and reopen the library before making the change again. A lock file may remain after the launcher closes. Deleting it while a process is active can break write protection.
+
+After an interruption, reconnect any external drives, free space if needed and restart. Leave `.lolymc-edit.json` in the settings folder. LolyMC uses it to finish cleanup or undo an incomplete instance edit. If another program changed the files, recovery stops to protect those changes.
+
+If only `lolymc.toml` is damaged and no recovery journal is pending, close LolyMC and back up the entire settings folder. Keep the damaged file under another name and copy `lolymc.previous.toml`, if available, to `lolymc.toml`. Verify paths and profiles before launching a game. This restores the preceding configuration only. Worlds and instance folders need their own backups.
+
 ## Restore an instance
 
 | Problem | Action |

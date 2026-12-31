@@ -85,32 +85,32 @@ fn pick(kind: Picker, sequence: u64) -> Task<Msg> {
             let file = match kind {
                 Picker::File => {
                     dialog
-                        .set_title("Открыть модпак")
-                        .add_filter("Модпаки", &["zip", "mrpack", "json"])
+                        .set_title(tr!(packs_open_modpack))
+                        .add_filter(tr!(packs_modpacks), &["zip", "mrpack", "json"])
                         .pick_file()
                         .await
                 }
                 Picker::Folder => {
                     dialog
-                        .set_title("Папка с описанием модпака")
+                        .set_title(tr!(packs_modpack_manifest_folder))
                         .pick_folder()
                         .await
                 }
                 Picker::Manual(_) => {
                     dialog
-                        .set_title("Выберите файл с указанной страницы автора")
+                        .set_title(tr!(packs_select_a_file_from_the))
                         .pick_file()
                         .await
                 }
                 Picker::Files => {
                     dialog
-                        .set_title("Папка с файлами модпака")
+                        .set_title(tr!(packs_modpack_files_folder))
                         .pick_folder()
                         .await
                 }
                 Picker::Save => {
                     dialog
-                        .set_title("Сохранить новый файл")
+                        .set_title(tr!(packs_save_new_file))
                         .add_filter("Modrinth", &["mrpack"])
                         .set_file_name("LolyMC.mrpack")
                         .save_file()
@@ -177,7 +177,7 @@ impl App {
         Task::run(rx, std::convert::identity).chain(Task::perform(outcome, move |result| {
             Msg::Packs(Action::Done(
                 sequence,
-                result.unwrap_or_else(|_| Err("Проверка модпака прервана.".into())),
+                result.unwrap_or_else(|_| Err(tr!(packs_modpack_check_interrupted).into())),
             ))
         }))
     }
@@ -187,7 +187,7 @@ impl App {
             return Task::none();
         }
         if self.job.is_some() {
-            self.storage_error = "Дождитесь завершения текущей операции.".into();
+            self.storage_error = tr!(packs_wait_for_the_current_operation).into();
             return Task::none();
         }
         if self.page == Page::Packs
@@ -203,19 +203,16 @@ impl App {
                     Some(path),
                 ));
             }
-            self.storage_error = "Нажмите «Выбрать файл» рядом с нужной записью модпака.".into();
+            self.storage_error = tr!(packs_select_choose_file_next_to).into();
             return Task::none();
         }
         self.go(Page::Packs);
         // Keep the previous review and manual choices if the new file is invalid.
-        self.pack_job(
-            "Проверка содержимого модпака…",
-            move |cancel, _| {
-                Ok(Outcome::Preview(Review::Import(Arc::new(Plan::inspect(
-                    &path, cancel,
-                )?))))
-            },
-        )
+        self.pack_job(tr!(packs_checking_modpack_contents), move |cancel, _| {
+            Ok(Outcome::Preview(Review::Import(Arc::new(Plan::inspect(
+                &path, cancel,
+            )?))))
+        })
     }
 
     fn end_pack_job(&mut self, result: Result<Outcome, String>) {
@@ -236,8 +233,8 @@ impl App {
         self.progress = None;
         self.installer.transfer.clear();
         self.status = match result {
-            Err(e) if e == "operation cancelled" => "Операция отменена".into(),
-            Err(e) => format!("Не удалось завершить операцию. {e}"),
+            Err(e) if e == "operation cancelled" => tr!(content_operation_cancelled).into(),
+            Err(e) => tr!(packs_could_not_finish_the_operation, [e]),
             Ok(Outcome::Preview(review)) => {
                 self.clear_pack();
                 self.packs.name = match &review {
@@ -248,19 +245,19 @@ impl App {
                     Review::Export(_) => "1.0".into(),
                 };
                 self.packs.review = Some(review);
-                "Проверьте состав модпака".into()
+                tr!(packs_review_modpack).into()
             }
             Ok(Outcome::Selected(plan, count)) => {
                 let missing = plan.files().filter(|f| f.missing()).count();
                 self.packs.review = Some(Review::Import(plan));
-                format!("Подготовлено файлов — {count}. Осталось выбрать — {missing}.")
+                tr!(packs_files_ready_still_needed, [count, missing])
             }
             Ok(Outcome::Checklist(path)) => {
-                format!("Список недостающих файлов сохранён в {}", path.display())
+                tr!(packs_missing_file_list_saved_to, path.display())
             }
             Ok(Outcome::Saved(path)) => {
                 self.clear_pack();
-                format!("Модпак сохранён в {}", path.display())
+                tr!(packs_modpack_saved_to, path.display())
             }
             Ok(Outcome::Installed(entry, root)) => {
                 self.clear_pack();
@@ -284,11 +281,9 @@ impl App {
                         if self.page == Page::Packs {
                             self.go(Page::Details);
                         }
-                        format!("Сборка «{name}» добавлена. Проверьте установку перед запуском.")
+                        tr!(packs_instance_added_check_installation_before, [name])
                     }
-                    Err(e) => format!(
-                        "Сборка сохранена в {root}. Чтобы добавить её в библиотеку, нажмите «Найти на диске». {e}"
-                    ),
+                    Err(e) => tr!(packs_instance_saved_to_select_scan, [e, root]),
                 }
             }
         };
@@ -319,7 +314,7 @@ impl App {
                     if let Some(Review::Import(plan)) = &self.packs.review {
                         let mut plan = plan.clone();
                         return self.pack_job(
-                            "Проверка выбранного файла…",
+                            tr!(packs_checking_selected_file),
                             move |cancel, _| {
                                 Arc::make_mut(&mut plan).choose(i, &path, cancel)?;
                                 Ok(Outcome::Selected(plan, 1))
@@ -332,7 +327,7 @@ impl App {
                         let mut plan = plan.clone();
                         let root = PathBuf::from(&self.data.root);
                         return self.pack_job(
-                            "Поиск и проверка файлов модпака…",
+                            tr!(packs_finding_and_checking_modpack_files),
                             move |cancel, _| {
                                 let found =
                                     Arc::make_mut(&mut plan).find_files(&root, &path, cancel)?;
@@ -345,7 +340,7 @@ impl App {
                     if let Some(Review::Export(export)) = &self.packs.review {
                         if self.current() != Some(export.entry()) {
                             self.storage_error =
-                                "Выбранная сборка изменилась. Подготовьте экспорт заново.".into();
+                                tr!(packs_the_selected_instance_changed_prepare).into();
                             return Task::none();
                         }
                         if path.extension().is_none() {
@@ -355,7 +350,7 @@ impl App {
                         let release = self.packs.name.clone();
                         let choice = self.packs.choice;
                         return self.pack_job(
-                            "Экспорт модпака…",
+                            tr!(packs_exporting_modpack),
                             move |cancel, report| {
                                 export.save(&path, &release, choice, cancel, report)?;
                                 Ok(Outcome::Saved(path))
@@ -416,13 +411,10 @@ impl App {
                 if let Some(Review::Import(plan)) = &self.packs.review {
                     let plan = plan.clone();
                     let root = PathBuf::from(&self.data.root);
-                    return self.pack_job(
-                        "Сохранение списка…",
-                        move |cancel, _| {
-                            cancel.check()?;
-                            Ok(Outcome::Checklist(plan.save_missing(&root)?))
-                        },
-                    );
+                    return self.pack_job(tr!(packs_saving_list), move |cancel, _| {
+                        cancel.check()?;
+                        Ok(Outcome::Checklist(plan.save_missing(&root)?))
+                    });
                 }
             }
             Action::Apply => {
@@ -431,19 +423,15 @@ impl App {
                     let suggested =
                         distinct_name(&name, self.data.instances.iter().map(|e| e.name.as_str()));
                     if suggested != name {
-                        self.storage_error =
-                            format!("Укажите свободное название сборки, например «{suggested}».");
+                        self.storage_error = tr!(packs_enter_an_unused_instance_name, [suggested]);
                         return Task::none();
                     }
                     let (plan, root, limit) =
                         (plan.clone(), self.data.root.clone(), self.data.limit_kib);
-                    return self.pack_job(
-                        "Импорт модпака…",
-                        move |cancel, report| {
-                            let item = plan.apply(root.as_ref(), &name, limit, cancel, report)?;
-                            Ok(Outcome::Installed(Box::new(item), root))
-                        },
-                    );
+                    return self.pack_job(tr!(packs_importing_modpack), move |cancel, report| {
+                        let item = plan.apply(root.as_ref(), &name, limit, cancel, report)?;
+                        Ok(Outcome::Installed(Box::new(item), root))
+                    });
                 }
             }
             Action::Export => {
@@ -451,7 +439,7 @@ impl App {
                     let root = item.settings(&self.data.defaults()).root;
                     self.clear_pack();
                     return self.pack_job(
-                        "Проверка файлов для экспорта…",
+                        tr!(packs_checking_files_for_export),
                         move |cancel, _| {
                             let export = Export::inspect(root.as_ref(), &item, cancel)?;
                             Ok(Outcome::Preview(Review::Export(Arc::new(export))))

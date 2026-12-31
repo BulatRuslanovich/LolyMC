@@ -25,8 +25,9 @@ use std::{
     sync::Arc,
 };
 
-const STALE: &str =
-    "Состав сборки или её настройки изменились. Обновите список и проверьте данные ещё раз.";
+fn stale_message() -> &'static str {
+    tr!(relocate_instance_contents_or_settings_changed)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Operation {
@@ -57,7 +58,7 @@ impl Snapshot {
             .transpose()?;
         game.bytes
             .checked_add(copies.as_ref().map_or(0, |v| v.bytes))
-            .ok_or("Слишком большой объём данных.")?;
+            .ok_or(tr!(relocate_too_much_data))?;
         Ok(Self { game, copies })
     }
 
@@ -69,13 +70,18 @@ impl Snapshot {
                 cancel.check()?;
                 let item = item?;
                 if item.file_type()?.is_dir() {
-                    sizes.insert(item.file_name().into_string().map_err(|_| STALE)?, 0);
+                    sizes.insert(
+                        item.file_name()
+                            .into_string()
+                            .map_err(|_| stale_message())?,
+                        0,
+                    );
                 }
             }
         }
         for (file, bytes) in self.game.files() {
             if let Some((name, _)) = file.strip_prefix("saves/").and_then(|v| v.split_once('/')) {
-                *sizes.get_mut(name).ok_or(STALE)? += bytes;
+                *sizes.get_mut(name).ok_or(stale_message())? += bytes;
             }
         }
         Ok(sizes
@@ -86,7 +92,7 @@ impl Snapshot {
 
     fn verify(&self, dirs: &Folders, cancel: &Cancel) -> Result<()> {
         if *self != Self::scan(dirs, cancel)? {
-            return Err(STALE.into());
+            return Err(stale_message().into());
         }
         cancel.check()
     }
@@ -105,7 +111,7 @@ pub struct Preview {
 impl Preview {
     pub fn active(data: &Library, entry: &Entry, cancel: &Cancel) -> Result<Self> {
         if !data.instances.contains(entry) {
-            return Err(STALE.into());
+            return Err(stale_message().into());
         }
         let root = PathBuf::from(entry.settings(&data.defaults()).root);
         Self::inspect(entry.clone(), root, None, cancel)
@@ -138,7 +144,7 @@ impl Preview {
         if let Some(item) = &ticket
             && item.backups != snapshot.copies.is_some()
         {
-            return Err("Корзина неполна. Проверьте папку с резервными копиями.".into());
+            return Err(tr!(relocate_incomplete_trash_entry_check_the).into());
         }
         let _sessions = snapshot.game.lock_sessions(&dirs.game, cancel)?;
         let saves = snapshot.saves(&dirs, cancel)?;
@@ -187,7 +193,7 @@ impl Preview {
     ) -> Result<Prepared> {
         cancel.check()?;
         if matches!(op, Operation::Restore) != self.ticket.is_some() {
-            return Err(STALE.into());
+            return Err(stale_message().into());
         }
         let source = Folders::source(&self.root, &self.entry.id, self.ticket.as_ref())?;
         let lock = source.lock()?;
@@ -201,9 +207,7 @@ impl Preview {
             Folders::active(root, &self.entry.id)?.require_free()?;
             storage::ensure_root(root)?;
             if fs2::available_space(root)? < self.bytes() {
-                return Err(
-                    "На выбранном диске недостаточно места для сборки и резервных копий.".into(),
-                );
+                return Err(tr!(relocate_insufficient_space_on_the_selected).into());
             }
             let temp = tempfile::Builder::new()
                 .prefix(&ticket.stage_name())
@@ -281,7 +285,7 @@ impl Prepared {
             .position(|v| v.id.to_lowercase() == entry.id.to_lowercase());
         if self.op == Operation::Restore {
             if pos.is_some() {
-                return Err("В библиотеке уже есть сборка с таким идентификатором.".into());
+                return Err(tr!(relocate_an_instance_with_this_id).into());
             }
             if entry.root.trim().is_empty() && Path::new(&data.root) != self.preview.root {
                 entry.root = storage::path_string(&self.preview.root)?;
@@ -294,11 +298,11 @@ impl Prepared {
             next.selected = Some(entry.id.clone());
             next.instances.push(entry);
         } else {
-            let i = pos.ok_or(STALE)?;
+            let i = pos.ok_or(stale_message())?;
             if data.instances[i] != entry
                 || Path::new(&entry.settings(&data.defaults()).root) != self.preview.root
             {
-                return Err(STALE.into());
+                return Err(stale_message().into());
             }
             if let Operation::Move(root) = &self.op {
                 next.instances[i].root = if Path::new(&data.root) == root {

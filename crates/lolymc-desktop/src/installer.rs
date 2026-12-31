@@ -165,13 +165,19 @@ fn thread(work: impl FnOnce(UnboundedSender<Msg>) + Send + 'static) -> Task<Msg>
 
 pub fn size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 * 1024 {
-        format!("{:.2} ГиБ", bytes as f64 / 1073741824.)
+        tr!(
+            installer_gib,
+            format_args!("{:.2}", bytes as f64 / 1073741824.)
+        )
     } else if bytes >= 1024 * 1024 {
-        format!("{:.1} МиБ", bytes as f64 / 1048576.)
+        tr!(
+            installer_mib,
+            format_args!("{:.1}", bytes as f64 / 1048576.)
+        )
     } else if bytes >= 1024 {
-        format!("{:.1} КиБ", bytes as f64 / 1024.)
+        tr!(installer_kib, format_args!("{:.1}", bytes as f64 / 1024.))
     } else {
-        format!("{bytes} Б")
+        tr!(installer_b, [bytes])
     }
 }
 
@@ -283,7 +289,7 @@ impl App {
             return Task::none();
         }
         let page = self.page;
-        let cancel = self.start_job(&item, format!("Проверка Minecraft {}…", item.version));
+        let cancel = self.start_job(&item, tr!(installer_checking_minecraft, item.version));
         self.installer.job = Job::Launch;
         self.page = page;
         thread(move |send| {
@@ -304,7 +310,7 @@ impl App {
         self.installer.failed = matches!(&result,Err(error) if error!="operation cancelled");
         self.status = match result {
             Ok(()) => success.into(),
-            Err(e) if e == "operation cancelled" => "Операция отменена".into(),
+            Err(e) if e == "operation cancelled" => tr!(content_operation_cancelled).into(),
             Err(e) => format!("{failure} — {e}"),
         };
     }
@@ -319,9 +325,7 @@ impl App {
                 match result {
                     Ok(versions) => self.installer.versions = versions,
                     Err(e) => {
-                        self.storage_error = format!(
-                            "Не удалось получить список версий. Введите версию вручную. {e}"
-                        )
+                        self.storage_error = tr!(installer_could_not_load_versions_enter, [e])
                     }
                 }
             }
@@ -336,7 +340,7 @@ impl App {
                 }
                 let game = self.form.version.clone();
                 if !lolymc_core::loader::valid_token(&game) {
-                    self.storage_error = "Сначала укажите версию Minecraft".into();
+                    self.storage_error = tr!(installer_enter_a_minecraft_version_first).into();
                     return Task::none();
                 }
                 self.installer.loader_busy = true;
@@ -364,8 +368,10 @@ impl App {
                         self.installer.loader_choices = Some((kind, game, versions))
                     }
                     Err(e) => {
-                        self.storage_error =
-                            format!("Список {kind} для Minecraft {game} недоступен. {e}")
+                        self.storage_error = tr!(
+                            installer_cannot_list_versions_for_minecraft,
+                            [e, game, kind]
+                        )
                     }
                 }
             }
@@ -375,7 +381,7 @@ impl App {
                 };
                 let options = item.settings(&self.data.defaults());
                 let page = self.page;
-                let cancel = self.start_job(&item, "Проверка установки…".into());
+                let cancel = self.start_job(&item, tr!(installer_checking_installation).into());
                 self.installer.job = Job::Prepare;
                 self.installer.origin = Some(page);
                 self.page = page;
@@ -401,14 +407,14 @@ impl App {
                 let result = result.map(|plan| self.installer.preview = Some(plan));
                 self.finish_job(
                     result,
-                    "Проверьте состав установки",
-                    "Не удалось подготовить установку",
+                    tr!(installer_review_installation),
+                    tr!(installer_could_not_prepare_installation),
                 )
             }
             Action::Files(page) => self.installer.offset = page,
             Action::Apply if self.job.is_none() && !self.demo && self.store.is_some() => {
                 if !self.same_target() {
-                    self.storage_error="Выбранная сборка или её параметры изменились. Проверьте установку ещё раз.".into();
+                    self.storage_error = tr!(installer_the_instance_or_its_settings).into();
                     return Task::none();
                 }
                 let Some(item) = self.current().cloned() else {
@@ -418,7 +424,7 @@ impl App {
                     return Task::none();
                 };
                 let limit = self.data.limit_kib;
-                let cancel = self.start_job(&item, format!("Установка Minecraft {}…", plan.id()));
+                let cancel = self.start_job(&item, tr!(installer_installing_minecraft, plan.id()));
                 self.installer.job = Job::Install;
                 if let Some(page @ (Page::Library | Page::Details)) = self.installer.origin {
                     self.page = page;
@@ -439,8 +445,8 @@ impl App {
                 self.scan_pins();
                 self.finish_job(
                     result,
-                    "Установка завершена. Можно играть без сети.",
-                    "Не удалось завершить установку",
+                    tr!(installer_installation_complete_you_can_play),
+                    tr!(installer_could_not_finish_installation),
                 )
             }
             Action::Dismiss if self.job.is_none() => {
@@ -455,13 +461,13 @@ impl App {
     pub fn report(&mut self, event: Progress) {
         match event {
             Progress::Assets(done, total) => {
-                self.status = format!("Проверка файлов   {done} / {total}");
+                self.status = tr!(installer_checking_files, [done, total]);
                 self.progress = Some(done as f32 / total.max(1) as f32);
             }
             Progress::Running => {
                 self.running = true;
                 self.progress = None;
-                self.status = "Игра запущена".into()
+                self.status = tr!(installer_game_running).into()
             }
             Progress::Log(line) => {
                 if self.logs.len() >= 500 {
@@ -480,8 +486,8 @@ impl App {
                 if let Some((at, bytes)) = self.installer.meter {
                     let seconds = at.elapsed().as_secs_f64();
                     if seconds >= 0.3 || bytes > info.bytes {
-                        self.installer.speed = format!(
-                            "{}/с",
+                        self.installer.speed = tr!(
+                            installer_s,
                             size((info.bytes.saturating_sub(bytes) as f64 / seconds) as u64)
                         );
                         self.installer.meter = Some((Instant::now(), info.bytes));
@@ -489,8 +495,8 @@ impl App {
                 } else {
                     self.installer.meter = Some((Instant::now(), info.bytes));
                 }
-                self.status = format!(
-                    "Загрузка   {} из {}    ·    файлов {} из {}",
+                self.status = tr!(
+                    installer_downloading_of_files_of,
                     size(info.bytes),
                     size(info.total_bytes),
                     info.files,
@@ -501,7 +507,7 @@ impl App {
             }
         }
         if !self.running && self.job.as_ref().is_some_and(|c| c.check().is_err()) {
-            self.status = "Отмена…".into()
+            self.status = tr!(content_cancelling).into()
         }
     }
 }

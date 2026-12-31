@@ -17,10 +17,10 @@ pub enum Filter {
 impl fmt::Display for Filter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::All => "Все файлы",
-            Self::Missing => "Не выбраны",
-            Self::Unverified => "Без хеша в пакете",
-            Self::Optional => "Необязательные",
+            Self::All => tr!(content_all_files),
+            Self::Missing => tr!(packs_not_selected),
+            Self::Unverified => tr!(packs_no_hash_in_pack),
+            Self::Optional => tr!(packs_optional),
         })
     }
 }

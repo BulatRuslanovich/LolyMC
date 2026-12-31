@@ -51,12 +51,12 @@ fn read_file(path: &Path) -> Result<Vec<u8>> {
     const LIMIT: u64 = 1024 * 1024;
     let meta = path.symlink_metadata()?;
     if !meta.is_file() || is_link(&meta) || meta.len() > LIMIT {
-        return Err("Нужен обычный файл скина размером до 1 МиБ.".into());
+        return Err(tr!(skins_choose_a_regular_skin_file).into());
     }
     let mut bytes = Vec::new();
     File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > LIMIT {
-        return Err("Слишком большой файл скина.".into());
+        return Err(tr!(skins_skin_file_too_large).into());
     }
     Ok(bytes)
 }
@@ -64,7 +64,7 @@ fn read_file(path: &Path) -> Result<Vec<u8>> {
 fn decode(bytes: &[u8]) -> Result<Pixels> {
     let reader = || ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
     if !matches!(reader().into_dimensions(), Ok((64, 32 | 64))) {
-        return Err("Нужен PNG-скин 64×64 или 64×32 пикселя.".into());
+        return Err(tr!(skins_choose_a_64_64_or).into());
     }
     let mut input = reader();
     let mut limits = Limits::default();
@@ -74,17 +74,17 @@ fn decode(bytes: &[u8]) -> Result<Pixels> {
     input.limits(limits);
     let image = input
         .decode()
-        .map_err(|_| "Не удалось прочитать PNG-скин.")?
+        .map_err(|_| tr!(skins_could_not_read_png_skin))?
         .into_rgba8();
     if image.pixels().all(|p| p[3] == 0) {
-        return Err("Скин полностью прозрачный.".into());
+        return Err(tr!(skins_skin_is_fully_transparent).into());
     }
     Ok(image)
 }
 
 fn file(config: &Path, nick: &str) -> Result<PathBuf> {
     if !config.is_absolute() {
-        return Err("Некорректная папка профилей.".into());
+        return Err(tr!(skins_invalid_profiles_folder).into());
     }
     let id = offline_id(nick)?;
     local_path(config, &format!("skins/{id}.json"))
@@ -137,7 +137,7 @@ impl Skin {
             return Ok(None);
         }
         let stored: Record =
-            serde_json::from_slice(&read_file(&path)?).map_err(|_| "Повреждён файл скина.")?;
+            serde_json::from_slice(&read_file(&path)?).map_err(|_| tr!(skins_corrupt_skin_file))?;
         let texture = decode(&stored.png)?;
         if (texture.height() == 32 && stored.model != Model::Classic)
             || stored
@@ -145,7 +145,7 @@ impl Skin {
                 .as_deref()
                 .is_some_and(|id| !network::valid_id(id))
         {
-            return Err("Некорректные данные скина.".into());
+            return Err(tr!(skins_invalid_skin_data).into());
         }
         Ok(Some(Self {
             texture,
@@ -160,7 +160,7 @@ impl Skin {
             published: self.published.clone(),
         };
         let path = file(config, nick)?;
-        fs::create_dir_all(path.parent().ok_or("Нет папки профиля")?)?;
+        fs::create_dir_all(path.parent().ok_or(tr!(skins_missing_profile_folder))?)?;
         atomic_write(&file(config, nick)?, &serde_json::to_vec(&data)?)
     }
     pub fn remove(config: &Path, nick: &str) -> Result<()> {

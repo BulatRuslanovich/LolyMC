@@ -2,7 +2,7 @@ use super::{Action, Folder, Section, State};
 use crate::{
     App, Msg, Page,
     installer::{self, size},
-    ui::{LILAC, MUTED, PANEL, action, bold, note},
+    ui::{action, bold, colors, note},
 };
 use iced::{
     Alignment, Color, Element, Fill, border, color,
@@ -31,7 +31,7 @@ fn card<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
         .width(Fill)
         .padding(18)
         .style(|_| container::Style {
-            background: Some(PANEL.into()),
+            background: Some(colors().panel.into()),
             border: border::rounded(14),
             ..Default::default()
         })
@@ -48,7 +48,7 @@ fn edition(item: &Entry) -> String {
 }
 
 fn metric(title: &'static str, value: String) -> Element<'static, Msg> {
-    column![note(title), text(value).size(20).color(LILAC)]
+    column![note(title), text(value).size(20).color(colors().accent)]
         .spacing(4)
         .width(Fill)
         .into()
@@ -57,16 +57,16 @@ fn metric(title: &'static str, value: String) -> Element<'static, Msg> {
 fn pages(section: Section, offset: usize, total: usize) -> Element<'static, Msg> {
     let upto = offset.saturating_add(PAGE).min(total);
     row![
-        text(format!("{}–{upto} из {total}", offset.saturating_add(1)))
-            .color(MUTED)
+        text(tr!(transfer_of, [total, upto], offset.saturating_add(1)))
+            .color(colors().muted)
             .size(14)
             .width(Fill),
         (offset > 0).then(|| button(
-            "Назад",
+            tr!(content_back),
             Action::List(section, offset.saturating_sub(PAGE)),
             false
         )),
-        (upto < total).then(|| button("Далее", Action::List(section, upto), false)),
+        (upto < total).then(|| button(tr!(content_next), Action::List(section, upto), false)),
     ]
     .spacing(8)
     .align_y(Alignment::Center)
@@ -78,15 +78,19 @@ impl State {
         row![
             column![
                 note(if instance {
-                    "Папка данных для новой сборки"
+                    tr!(transfer_new_instance_data_folder)
                 } else {
-                    "Папка для экспорта"
+                    tr!(transfer_export_folder)
                 }),
                 text(self.destination.display().to_string()).size(15),
             ]
             .width(Fill)
             .spacing(4),
-            button("Изменить папку", Action::Browse(Folder::Destination), false)
+            button(
+                tr!(transfer_change_folder),
+                Action::Browse(Folder::Destination),
+                false
+            )
         ]
         .spacing(12)
         .align_y(Alignment::Center)
@@ -105,10 +109,10 @@ impl State {
         let issues = self.issues(plan);
         let mut tabs = row![].spacing(7);
         for (label, section) in [
-            ("Сводка", Section::Summary),
-            ("Файлы", Section::Files),
-            ("Совместимость", Section::Issues),
-            ("К отключению", Section::Disabled),
+            (tr!(transfer_summary), Section::Summary),
+            (tr!(transfer_files), Section::Files),
+            (tr!(transfer_compatibility), Section::Issues),
+            (tr!(transfer_to_disable), Section::Disabled),
         ] {
             if (section == Section::Disabled && plan.incompatible().is_empty())
                 || (section == Section::Issues && plan.target().is_none())
@@ -135,22 +139,22 @@ impl State {
         match self.section {
             Section::Summary => {
                 col = col
-                    .push(note("Исходная папка"))
+                    .push(note(tr!(transfer_source_folder)))
                     .push(text(plan.directory().display().to_string()).size(15));
                 if let Some(item) = plan.target() {
                     let memory = item.overrides.memory_mib.map_or_else(
-                        || "из настроек библиотеки".into(),
-                        |mib| format!("{mib} МиБ"),
+                        || tr!(transfer_from_library_settings).into(),
+                        |mib| tr!(transfer_mib, [mib]),
                     );
-                    col = col.push(text(format!("Память — {memory}")).size(15));
+                    col = col.push(text(tr!(transfer_memory, [memory])).size(15));
                 }
                 for message in plan.notes.iter().skip(offset).take(PAGE) {
-                    col = col.push(text(message).size(15).color(MUTED));
+                    col = col.push(text(message).size(15).color(colors().muted));
                 }
             }
             Section::Files => {
                 if total == 0 {
-                    col = col.push(note("У сборки пока нет игровых файлов."));
+                    col = col.push(note(tr!(transfer_no_game_files_in_this)));
                 }
                 for (path, bytes) in plan.files().skip(offset).take(PAGE) {
                     let disabled = self.disable && plan.incompatible().contains(path);
@@ -163,7 +167,7 @@ impl State {
                             })
                             .size(14)
                             .width(Fill),
-                            text(size(bytes)).color(MUTED).size(14)
+                            text(size(bytes)).color(colors().muted).size(14)
                         ]
                         .spacing(12),
                     );
@@ -171,14 +175,15 @@ impl State {
             }
             Section::Issues => {
                 if total == 0 {
-                    col = col.push(text("Явных конфликтов в метаданных нет.").color(GOOD));
+                    col =
+                        col.push(text(tr!(transfer_no_conflicts_detected_in_metadata)).color(GOOD));
                 }
-                col=col.push(note("Проверка основана на данных модов. Фактическая совместимость станет известна при запуске."));
+                col = col.push(note(tr!(transfer_checks_use_mod_metadata_launch)));
                 for issue in issues.iter().skip(offset).take(PAGE) {
                     let color = match issue.severity {
                         Severity::Error => ERROR,
                         Severity::Warning => WARNING,
-                        Severity::Info => MUTED,
+                        Severity::Info => colors().muted,
                     };
                     col = col.push(
                         column![
@@ -190,7 +195,7 @@ impl State {
                 }
             }
             Section::Disabled => {
-                col=col.push(note("При отключении в копии к имени файла добавится .disabled. Мод можно включить снова в разделе «Моды и ресурсы»."));
+                col = col.push(note(tr!(transfer_disabled_mods_in_the_copy)));
                 for file in plan.incompatible().iter().skip(offset).take(PAGE) {
                     col = col.push(text(file).size(15));
                 }
@@ -208,18 +213,18 @@ impl App {
             row![
                 bold(
                     if clone {
-                        "Копия сборки"
+                        tr!(transfer_instance_copy)
                     } else {
-                        "Перенос из PolyMC и Prism"
+                        tr!(transfer_transfer_from_polymc_or_prism)
                     },
                     28
                 ),
                 space::horizontal(),
                 action(
                     if clone {
-                        "К сборке"
+                        tr!(content_instance)
                     } else {
-                        "К импорту"
+                        tr!(transfer_back_to_import)
                     },
                     Msg::Go(if clone { Page::Details } else { Page::Packs }),
                     false
@@ -230,18 +235,17 @@ impl App {
         ]
         .spacing(16);
         if state.busy {
-            let mut active = column![text(&self.status).size(18).color(LILAC)].spacing(12);
+            let mut active =
+                column![text(&self.status).size(18).color(colors().accent)].spacing(12);
             if let Some(done) = self.progress {
                 active = active.push(progress_bar(0.0..=1., done));
             }
-            active = active.push(note(
-                "Можно перейти в другой раздел. Перенос продолжится в фоне.",
-            ));
+            active = active.push(note(tr!(transfer_you_can_switch_pages_the)));
             return col
                 .push(card(active))
                 .push(
                     self.can_cancel()
-                        .then(|| action("Отменить", Msg::Cancel, false)),
+                        .then(|| action(tr!(relocate_cancel), Msg::Cancel, false)),
                 )
                 .into();
         }
@@ -255,17 +259,17 @@ impl App {
                     column![
                         bold(
                             if exported {
-                                "Личные данные сохранены"
+                                tr!(transfer_personal_data_saved)
                             } else {
-                                "Копия сохранена на диске"
+                                tr!(transfer_copy_saved_to_disk)
                             },
                             19
                         ),
-                        text(path.display().to_string()).color(LILAC),
+                        text(path.display().to_string()).color(colors().accent),
                         note(if exported {
-                            "Сохраните исходные миры до запуска в другой версии Minecraft."
+                            tr!(transfer_back_up_your_original_worlds)
                         } else {
-                            "Повторное добавление в библиотеку использует уже сохранённые файлы."
+                            tr!(transfer_adding_the_copy_again_reuses)
                         })
                     ]
                     .spacing(9),
@@ -274,13 +278,17 @@ impl App {
             return col
                 .push(
                     row![
-                        (!exported).then(|| button("Добавить повторно", Action::Register, true)),
-                        button("Открыть папку", Action::OpenFolder, exported),
+                        (!exported).then(|| button(
+                            tr!(transfer_add_again),
+                            Action::Register,
+                            true
+                        )),
+                        button(tr!(transfer_open_folder), Action::OpenFolder, exported),
                         button(
                             if exported {
-                                "Новый перенос"
+                                tr!(transfer_new_transfer)
                             } else {
-                                "Закрыть"
+                                tr!(packs_close)
                             },
                             Action::Reset,
                             false
@@ -292,8 +300,12 @@ impl App {
         }
         if self.job.is_some() {
             return col
-                .push(note("Завершите текущую операцию перед переносом."))
-                .push(action("Активность", Msg::Go(Page::Activity), false))
+                .push(note(tr!(transfer_finish_the_current_operation_before)))
+                .push(action(
+                    tr!(content_activity),
+                    Msg::Go(Page::Activity),
+                    false,
+                ))
                 .into();
         }
         if let Some(plan) = &state.review {
@@ -305,25 +317,25 @@ impl App {
         let chosen = !state.source.as_os_str().is_empty();
         let select = button(
             if chosen {
-                "Другая папка"
+                tr!(transfer_other_folder)
             } else {
-                "Выбрать папку"
+                tr!(packs_choose_folder)
             },
             Action::Browse(Folder::Source),
             !chosen,
         );
         let source = column![
-            bold("Выберите папку сборки", 21),
-            note("В ней должны быть instance.cfg и папка .minecraft или minecraft. Папку сборки можно перетащить в окно."),
+            bold(tr!(transfer_choose_an_instance_folder), 21),
+            note(tr!(transfer_it_must_contain_instance_cfg)),
             select
         ]
         .spacing(16);
         let options = column![
-            bold("Что перенести", 18),
+            bold(tr!(transfer_what_to_transfer), 18),
             checkbox(state.personal)
-                .label("Только миры и скриншоты")
+                .label(tr!(transfer_worlds_and_screenshots_only))
                 .on_toggle(|v| Msg::Transfer(Action::Personal(v))),
-            note("Перед копированием проверим версию игры, загрузчик, моды, миры и размер сборки. Исходные файлы останутся на месте.")
+            note(tr!(transfer_we_will_check_the_game))
         ]
         .spacing(12);
         col = col
@@ -332,11 +344,11 @@ impl App {
         if chosen {
             col = col.push(
                 text(state.source.display().to_string())
-                    .color(MUTED)
+                    .color(colors().muted)
                     .size(15),
             );
         }
-        col.push(chosen.then(|| button("Проверить сборку", Action::Inspect, true)))
+        col.push(chosen.then(|| button(tr!(transfer_check_instance), Action::Inspect, true)))
             .into()
     }
 
@@ -346,18 +358,18 @@ impl App {
         original: &'a Entry,
     ) -> Element<'a, Msg> {
         let state = &self.transfer;
-        col=col.push(card(column![
-            note("Исходная сборка"),
-            text(&original.name).size(19),
-            text(edition(original)).color(LILAC).size(15),
-            note("Выберите версии для новой копии. Оригинал останется доступен с прежними параметрами.")
-        ].spacing(6)));
+        col = col.push(card(
+            column![
+                note(tr!(transfer_source_instance)),
+                text(&original.name).size(19),
+                text(edition(original)).color(colors().accent).size(15),
+                note(tr!(transfer_choose_versions_for_the_new))
+            ]
+            .spacing(6),
+        ));
         if !self.transfer_source_current() {
             return col
-                .push(
-                    text("Исходная сборка изменилась. Откройте копирование из её карточки заново.")
-                        .color(WARNING),
-                )
+                .push(text(tr!(transfer_source_instance_changed_start_copying)).color(WARNING))
                 .into();
         }
         let versions: Vec<_> = self
@@ -370,10 +382,10 @@ impl App {
         col = col
             .push(
                 row![
-                    bold("Версия Minecraft", 17),
+                    bold(tr!(transfer_minecraft_version), 17),
                     space::horizontal(),
                     checkbox(state.snapshots)
-                        .label("Снимки")
+                        .label(tr!(transfer_snapshots))
                         .on_toggle(|v| Msg::Transfer(Action::Snapshots(v)))
                 ]
                 .spacing(8)
@@ -381,7 +393,7 @@ impl App {
             )
             .push(
                 row![
-                    crate::ui::field("Например, 1.21.1", &state.game)
+                    crate::ui::field(tr!(transfer_for_example_1_21_1), &state.game)
                         .padding(11)
                         .on_input(|v| Msg::Transfer(Action::Game(v))),
                     (!versions.is_empty()).then(|| crate::ui::choice(
@@ -389,14 +401,14 @@ impl App {
                         None::<String>,
                         |v| { Msg::Transfer(Action::Game(v)) }
                     )
-                    .placeholder("Из списка")
+                    .placeholder(tr!(transfer_from_list))
                     .padding(11)
                     .width(160)),
                     if self.installer.loading {
-                        Element::from(note("Загрузка…"))
+                        Element::from(note(tr!(transfer_loading)))
                     } else {
                         action(
-                            "Обновить список",
+                            tr!(content_refresh_list),
                             Msg::Install(installer::Action::Refresh),
                             false,
                         )
@@ -406,7 +418,7 @@ impl App {
                 .spacing(8)
                 .align_y(Alignment::Center),
             )
-            .push(bold("Загрузчик", 17));
+            .push(bold(tr!(transfer_loader), 17));
         let mut kinds = row![].spacing(7);
         for (label, kind) in [
             ("Vanilla", None),
@@ -422,7 +434,7 @@ impl App {
             let versions: Vec<_> = state.releases.iter().map(|r| r.version.clone()).collect();
             col = col.push(
                 row![
-                    crate::ui::field("Версия загрузчика", &state.loader)
+                    crate::ui::field(tr!(transfer_loader_version), &state.loader)
                         .padding(11)
                         .on_input(|v| Msg::Transfer(Action::Loader(v))),
                     (!versions.is_empty()).then(|| crate::ui::choice(
@@ -430,10 +442,10 @@ impl App {
                         None::<String>,
                         |v| { Msg::Transfer(Action::Loader(v)) }
                     )
-                    .placeholder("Из списка")
+                    .placeholder(tr!(transfer_from_list))
                     .padding(11)
                     .width(155)),
-                    button("Подобрать версию", Action::FetchLoaders, false)
+                    button(tr!(transfer_find_version), Action::FetchLoaders, false)
                 ]
                 .spacing(8)
                 .align_y(Alignment::Center),
@@ -445,35 +457,41 @@ impl App {
                 && !selected.stable
             {
                 col = col.push(
-                    text("Выбран предварительный выпуск загрузчика.")
+                    text(tr!(transfer_a_prerelease_loader_is_selected))
                         .size(14)
                         .color(WARNING),
                 );
             }
         }
-        col.push(note("Для обновления списка и подбора версии нужен интернет. Проверку и копирование можно выполнить автономно."))
-            .push(button("Проверить копию",Action::Inspect,true)).into()
+        col.push(note(tr!(transfer_refreshing_and_looking_up_versions)))
+            .push(button(tr!(transfer_check_copy), Action::Inspect, true))
+            .into()
     }
 
     fn transfer_review<'a>(&'a self, mut col: Column<'a, Msg>, plan: &'a Plan) -> Element<'a, Msg> {
         let state = &self.transfer;
         let instance = plan.target().is_some();
         let mut head = column![note(if instance {
-            "Новая сборка"
+            tr!(transfer_new_instance)
         } else {
-            "Отдельный экспорт"
+            tr!(transfer_separate_export)
         })]
         .spacing(7)
         .width(Fill);
         if let Some(entry) = plan.target() {
             head = head.push(text(edition(entry)).size(18)).push(
-                crate::ui::field("Название копии", &state.name)
+                crate::ui::field(tr!(transfer_copy_name), &state.name)
                     .padding(10)
                     .on_input(|name| Msg::Transfer(Action::Name(name))),
             );
         } else {
-            head=head.push(text("Миры и скриншоты").size(19))
-                .push(text("Открытие мира в другой версии Minecraft может изменить его навсегда. Сохраните исходные файлы.").size(14).color(WARNING));
+            head = head
+                .push(text(tr!(transfer_worlds_and_screenshots)).size(19))
+                .push(
+                    text(tr!(transfer_opening_a_world_in_a))
+                        .size(14)
+                        .color(WARNING),
+                );
         }
         let preview = if let Some(handle) = state.preview.as_ref() {
             Some(Element::from(
@@ -499,12 +517,12 @@ impl App {
             column![
                 row![preview, head].spacing(16).align_y(Alignment::Center),
                 row![
-                    metric("Игровые файлы", plan.count().to_string()),
+                    metric(tr!(transfer_game_files), plan.count().to_string()),
                     metric(
-                        "Объём копии",
+                        tr!(transfer_copy_size),
                         size(plan.bytes().saturating_add(plan.cover_bytes()))
                     ),
-                    metric("Пропущено объектов", plan.skipped().to_string())
+                    metric(tr!(transfer_skipped_items), plan.skipped().to_string())
                 ]
                 .spacing(10)
             ]
@@ -520,17 +538,21 @@ impl App {
             if plan.target().is_some_and(|target| {
                 target.version != source.version || target.loader != source.loader
             }) {
-                col=col.push(text("Откройте мир сначала в копии. При смене версии или модов часть построек и предметов может исчезнуть.").size(15).color(WARNING));
+                col = col.push(
+                    text(tr!(transfer_try_opening_the_copy_first))
+                        .size(15)
+                        .color(WARNING),
+                );
             }
         } else {
-            col=col.push(note("Моды выполняют сторонний код при запуске игры. Переносите сборки из доверенных источников."));
+            col = col.push(note(tr!(transfer_mods_run_third_party_code)));
         }
         col = col.push(state.destination_row(instance));
         if !plan.incompatible().is_empty() {
             col = col.push(
                 checkbox(state.disable)
-                    .label(format!(
-                        "Отключить несовместимые моды только в копии ({})",
+                    .label(tr!(
+                        transfer_disable_incompatible_mods_only_in,
                         plan.incompatible().len()
                     ))
                     .on_toggle(|disable| Msg::Transfer(Action::Disable(disable))),
@@ -547,9 +569,9 @@ impl App {
                 .filter(|i| i.severity == Severity::Warning)
                 .count();
             let summary = if errors == 0 && warnings == 0 {
-                "Явных конфликтов в метаданных нет".into()
+                tr!(transfer_no_conflicts_detected_in_metadata_alt).into()
             } else {
-                format!("Ошибки — {errors}    ·    Предупреждения — {warnings}")
+                tr!(transfer_errors_warnings, [errors, warnings])
             };
             col = col.push(text(summary).size(15).color(if errors > 0 {
                 ERROR
@@ -564,9 +586,9 @@ impl App {
             col = col.push(text(message).size(15).color(WARNING));
         }
         let apply_label = if instance {
-            "Создать копию"
+            tr!(transfer_create_copy)
         } else {
-            "Сохранить данные"
+            tr!(transfer_save_data)
         };
         col = col.push(
             row![
@@ -574,12 +596,13 @@ impl App {
                     .is_none()
                     .then(|| button(apply_label, Action::Apply, true)),
                 (instance && self.transfer_name(state.name.trim()) != state.name.trim())
-                    .then(|| button("Подобрать имя", Action::SuggestName, true)),
-                button("Изменить параметры", Action::Edit, false),
-                state
-                    .original
-                    .is_none()
-                    .then(|| button("Другая сборка", Action::Reset, false))
+                    .then(|| button(tr!(transfer_suggest_name), Action::SuggestName, true)),
+                button(tr!(transfer_change_settings), Action::Edit, false),
+                state.original.is_none().then(|| button(
+                    tr!(transfer_different_instance),
+                    Action::Reset,
+                    false
+                ))
             ]
             .spacing(9),
         );

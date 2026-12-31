@@ -14,14 +14,12 @@ use std::{
 
 pub(super) fn check_root(root: &Path) -> Result<()> {
     if !root.is_absolute() || root.components().any(|c| matches!(c, Component::ParentDir)) {
-        return Err("Укажите полный путь к папке данных без перехода к родительской папке.".into());
+        return Err(tr!(paths_enter_a_full_data_path).into());
     }
     for dir in root.ancestors() {
         match dir.symlink_metadata() {
             Ok(meta) if is_link(&meta) || !meta.is_dir() => {
-                return Err(
-                    format!("Выберите обычную папку без ссылок — {}", dir.display()).into(),
-                );
+                return Err(tr!(paths_choose_a_regular_folder_without, dir.display()).into());
             }
             Err(err) if err.kind() != ErrorKind::NotFound => return Err(err.into()),
             _ => {}
@@ -33,7 +31,7 @@ pub(super) fn check_root(root: &Path) -> Result<()> {
 pub(super) fn check_destination(source: &Path, target: &Path) -> Result<()> {
     check_root(target)?;
     if path_string(target)?.contains(if cfg!(windows) { ';' } else { ':' }) {
-        return Err("Путь к папке содержит разделитель списка путей Java.".into());
+        return Err(tr!(paths_the_folder_path_contains_a).into());
     }
     // Never stage under a live instance, a backup or a previous transaction.
     for dir in target.ancestors() {
@@ -43,12 +41,12 @@ pub(super) fn check_destination(source: &Path, target: &Path) -> Result<()> {
                 || name.starts_with(".lolymc-move-")
                 || name.starts_with(".lolymc-stage-")
             {
-                return Err("Выберите отдельную папку данных вне сборок, копий и корзины.".into());
+                return Err(tr!(paths_select_a_separate_data_folder).into());
             }
         }
     }
     if target.try_exists()? && source.canonicalize()? == target.canonicalize()? {
-        return Err("Сборка уже хранится в этой папке данных.".into());
+        return Err(tr!(paths_this_instance_already_uses_that).into());
     }
     Ok(())
 }
@@ -71,7 +69,7 @@ impl Folders {
     pub fn active(root: &Path, id: &str) -> Result<Self> {
         check_root(root)?;
         if !valid_id(id) {
-            return Err("Некорректный идентификатор сборки.".into());
+            return Err(tr!(paths_invalid_instance_id).into());
         }
         Ok(Self {
             game: local_path(root, &format!("instances/{id}"))?,
@@ -88,12 +86,12 @@ impl Folders {
 
     pub fn lock(&self) -> Result<File> {
         if !self.game.is_dir() {
-            return Err(format!("Не найдена папка сборки — {}", self.game.display()).into());
+            return Err(tr!(paths_instance_folder_missing, self.game.display()).into());
         }
         let lock = exclusive(&local_path(&self.game, ".lolymc.lock")?)
-            .map_err(|_| "Папка сборки занята. Закройте игру и повторите попытку.")?;
+            .map_err(|_| tr!(paths_instance_folder_busy_close_the))?;
         if lock.metadata()?.len() != 0 {
-            return Err("Обнаружен нестандартный файл .lolymc.lock, перенос остановлен.".into());
+            return Err(tr!(paths_unexpected_lolymc_lock_file_transfer).into());
         }
         Ok(lock)
     }
@@ -101,18 +99,14 @@ impl Folders {
     /// Reject even differently capitalized IDs on a case-sensitive filesystem.
     pub fn require_free(&self) -> Result<()> {
         for dir in [&self.game, &self.copies] {
-            let parent = dir.parent().ok_or("Нет папки назначения.")?;
+            let parent = dir.parent().ok_or(tr!(import_missing_destination_folder))?;
             if !parent.try_exists()? {
                 continue;
             }
             let name = dir.file_name().unwrap().to_string_lossy().to_lowercase();
             for entry in fs::read_dir(parent)? {
                 if entry?.file_name().to_string_lossy().to_lowercase() == name {
-                    return Err(format!(
-                        "Папка уже занята. Данные не перезаписаны — {}",
-                        dir.display()
-                    )
-                    .into());
+                    return Err(tr!(paths_folder_occupied_existing_data_kept, dir.display()).into());
                 }
             }
         }
@@ -126,9 +120,9 @@ impl Folders {
     pub fn transfer(&self, to: &Self, backups: bool) -> Result<()> {
         for (src, dst) in self.paths(backups).zip(to.paths(backups)) {
             if !src.is_dir() {
-                return Err(format!("Нет данных для переноса — {}", src.display()).into());
+                return Err(tr!(paths_no_data_to_move, src.display()).into());
             }
-            fs::create_dir_all(dst.parent().ok_or("Нет папки назначения.")?)?;
+            fs::create_dir_all(dst.parent().ok_or(tr!(import_missing_destination_folder))?)?;
             rename_new(src, dst)?;
         }
         Ok(())
