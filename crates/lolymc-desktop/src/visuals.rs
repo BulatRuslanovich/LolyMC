@@ -20,6 +20,7 @@ type Picture = Result<Option<Handle>, String>;
 #[derive(Default)]
 pub struct State {
     cache: HashMap<Key, Picture>,
+    skin_faces: std::collections::HashSet<Slot>,
     stale: std::collections::HashSet<Key>,
     loading: bool,
     revision: u64,
@@ -35,7 +36,7 @@ pub struct State {
 
 #[derive(Clone, Debug)]
 pub enum Action {
-    Loaded(u64, Vec<(Key, Picture)>),
+    Loaded(u64, Vec<(Key, Picture, bool)>),
     Pick,
     Chosen(u64, Option<PathBuf>),
     Prepared(u64, Result<Arc<Prepared>, String>),
@@ -170,6 +171,9 @@ impl App {
         }
         self.visuals.cache.retain(|key, _| wanted.contains(key));
         self.visuals.stale.retain(|key| wanted.contains(key));
+        self.visuals
+            .skin_faces
+            .retain(|slot| wanted.iter().any(|(s, _)| s == slot));
         wanted.retain(|key| {
             self.visuals.stale.contains(key) || !self.visuals.cache.contains_key(key)
         });
@@ -182,12 +186,20 @@ impl App {
             let mut rows = vec![];
             // Paint the first pictures promptly even when the rest live on a slow disk.
             for key in wanted.into_iter().take(6) {
-                let image = key
-                    .0
-                    .load(key.1)
-                    .map(|p| p.map(handle))
-                    .map_err(|e| e.to_string());
-                rows.push((key, image));
+                let mut image = key.0.load(key.1);
+                let mut face = false;
+                if let Slot::Avatar { config, nick } = &key.0
+                    && matches!(image, Ok(None))
+                    && let Ok(Some(skin)) = lolymc_runtime::skins::Skin::load(config, nick)
+                {
+                    image = Ok(Some(skin.head()));
+                    face = true;
+                }
+                rows.push((
+                    key,
+                    image.map(|p| p.map(handle)).map_err(|e| e.to_string()),
+                    face,
+                ));
             }
             Action::Loaded(revision, rows)
         })
@@ -208,7 +220,12 @@ impl App {
             Loaded(revision, rows) => {
                 self.visuals.loading = false;
                 if revision == self.visuals.revision {
-                    for (key, value) in rows {
+                    for (key, value, face) in rows {
+                        if face {
+                            self.visuals.skin_faces.insert(key.0.clone());
+                        } else {
+                            self.visuals.skin_faces.remove(&key.0);
+                        }
                         self.visuals.stale.remove(&key);
                         // Reuse the handle when F5 found the same pixels. A new
                         // handle would start a fade even for an unchanged cover.
@@ -440,6 +457,7 @@ impl App {
         .spacing(10);
         if let Some(value) = self
             .editing_slot()
+            .filter(|s| !self.visuals.skin_faces.contains(s))
             .and_then(|s| self.visuals.cache.get(&(s, false)))
         {
             if let Err(message) = value {
@@ -476,7 +494,8 @@ impl App {
                 action("К библиотеке", Msg::Go(Page::Library), false)
             ]
             .align_y(Alignment::Center),
-            panel(active)
+            panel(active),
+            (!self.demo).then(|| self.skins.view())
         ]
         .spacing(16);
         if let Some(entry) = self.current()

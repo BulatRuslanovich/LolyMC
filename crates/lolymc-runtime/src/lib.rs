@@ -65,6 +65,7 @@ pub mod loader;
 pub mod modrinth;
 pub mod packs;
 pub mod relocate;
+pub mod skins;
 pub mod storage;
 pub mod temurin;
 pub mod transfer;

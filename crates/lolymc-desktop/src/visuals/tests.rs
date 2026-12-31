@@ -287,3 +287,71 @@ fn cover_preview_never_paints_over_the_buttons_or_page_margins() {
         assert!(painted > 480 * 204 * 95 / 100);
     }
 }
+
+#[test]
+fn skins_preview_save_and_reload_by_profile_without_overwriting_avatars() {
+    use crate::skins::Action as S;
+    use lolymc_runtime::skins::{Model, Skin};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = library(tmp.path());
+    let file = picture_file(tmp.path());
+    let active = app.data.nick.clone();
+    send(&mut app, Msg::Go(Page::Profiles));
+    let task = app.drop_picture(file.clone());
+    finish(&mut app, task);
+    send(&mut app, Msg::Visuals(Action::Confirm));
+    let avatar = app.avatar_slot(&active).unwrap();
+    let original = avatar.load(false).unwrap().unwrap();
+    ::image::RgbaImage::from_pixel(64, 64, ::image::Rgba([10, 130, 110, 255]))
+        .save(&file)
+        .unwrap();
+    send(&mut app, Msg::Skin(S::Import));
+    let task = app.import_skin(file.clone());
+    finish(&mut app, task);
+    std::fs::remove_file(file).unwrap();
+    assert!(Skin::load(tmp.path(), &active).unwrap().is_none());
+    send(&mut app, Msg::Skin(S::Model(Model::Slim)));
+    for _ in 0..12 {
+        send(&mut app, Msg::Skin(S::Rotate));
+    }
+    send(&mut app, Msg::Skin(S::Save));
+    let saved = Skin::load(tmp.path(), &active).unwrap().unwrap();
+    assert_eq!(saved.model(), Model::Slim);
+    assert_eq!(saved.texture()[(0, 0)].0, [10, 130, 110, 255]);
+    assert!(saved.command().is_none());
+    assert_eq!(avatar.load(false).unwrap().unwrap(), original);
+    send(&mut app, Msg::Skin(S::Remove));
+    send(&mut app, Msg::Back);
+    assert_eq!(app.page, Page::Profiles);
+    assert!(Skin::load(tmp.path(), &active).unwrap().is_some());
+    send(&mut app, Msg::Skin(S::Remove));
+    send(&mut app, Msg::Skin(S::Confirm));
+    assert!(Skin::load(tmp.path(), &active).unwrap().is_none());
+    assert_eq!(avatar.load(false).unwrap().unwrap(), original);
+}
+
+#[test]
+fn delayed_skin_import_cannot_write_to_a_different_player() {
+    use crate::skins::Action as S;
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = library(tmp.path());
+    let nick = app.data.nick.clone();
+    let file = picture_file(tmp.path());
+    ::image::RgbaImage::from_pixel(64, 32, ::image::Rgba([10, 130, 110, 255]))
+        .save(&file)
+        .unwrap();
+    send(&mut app, Msg::Go(Page::Profiles));
+    send(&mut app, Msg::Skin(S::Import));
+    let late = app.import_skin(file);
+    send(&mut app, Msg::Visuals(Action::Nick("Pine".into())));
+    send(&mut app, Msg::Visuals(Action::Add));
+    finish(&mut app, late);
+    send(&mut app, Msg::Skin(S::Save));
+    for name in [&nick, "Pine"] {
+        assert!(
+            lolymc_runtime::skins::Skin::load(tmp.path(), name)
+                .unwrap()
+                .is_none()
+        );
+    }
+}

@@ -10,7 +10,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
 md-5 = "0.10"
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-native-roots", "multipart"] }
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 tempfile = "3"
 toml = "0.9"

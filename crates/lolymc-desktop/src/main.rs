@@ -15,6 +15,7 @@ mod library;
 mod modrinth;
 mod packs;
 mod relocate;
+mod skins;
 mod thumbnails;
 mod transfer;
 mod ui;
@@ -119,6 +120,7 @@ enum Msg {
     StartTransfer(bool),
     StartRelocate(bool),
     Visuals(visuals::Action),
+    Skin(skins::Action),
     Dropped(std::path::PathBuf),
     FlushDrops,
     BrowseRoot,
@@ -142,6 +144,7 @@ struct App {
     transfer: transfer::State,
     relocate: relocate::State,
     visuals: visuals::State,
+    skins: skins::State,
     thumbnails: thumbnails::State,
     dropped: Vec<std::path::PathBuf>,
     store: Option<std::sync::Arc<Store>>,
@@ -210,6 +213,7 @@ impl App {
             transfer: Default::default(),
             relocate: Default::default(),
             visuals: Default::default(),
+            skins: Default::default(),
             thumbnails: Default::default(),
             dropped: vec![],
             store: None,
@@ -454,7 +458,7 @@ impl App {
                 Task::none()
             }
         });
-        let mut tasks = vec![task];
+        let mut tasks = vec![task, self.sync_skin()];
         if before.page != self.page || page_turn {
             self.visuals.discard();
             tasks.push(self.refresh_visuals());
@@ -511,6 +515,7 @@ impl App {
             Msg::Progress(_)
                 | Msg::Thumbnails(_)
                 | Msg::Visuals(_)
+                | Msg::Skin(_)
                 | Msg::Resize(_)
                 | Msg::Placeholder(_)
                 | Msg::Scrolled(_)
@@ -554,6 +559,7 @@ impl App {
             Msg::StartTransfer(_) | Msg::StartRelocate(_) => {}
             Msg::Transfer(action) => return Ok(self.transfer_action(action)),
             Msg::Relocate(action) => return Ok(self.relocate_action(action)),
+            Msg::Skin(action) => return Ok(self.skin_action(action)),
             Msg::Visuals(action) => return Ok(self.visuals_action(action)),
             Msg::Content(action) => return Ok(self.content_action(action)),
             Msg::Worlds(action) => return Ok(self.worlds_action(action)),
@@ -565,6 +571,7 @@ impl App {
                     return self.handle(Msg::Back);
                 }
             }
+            Msg::Back if self.skins.cancel() => {}
             Msg::Back if self.visuals.discard() => {}
             Msg::Back if self.page == Page::Content && self.content.expanded.is_some() => {
                 self.content.expanded = None
@@ -613,6 +620,9 @@ impl App {
                             .any(|v| s.eq_ignore_ascii_case(v))
                     })
                 {
+                    if self.page == Page::Profiles && self.skins.importing() {
+                        return Ok(self.import_skin(paths.remove(0)));
+                    }
                     return Ok(self.drop_picture(paths.remove(0)));
                 }
                 if let [path] = paths.as_slice()

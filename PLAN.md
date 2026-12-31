@@ -8,6 +8,7 @@
 | Build | `0.0.2-dev` on `master`. Local, unsigned, unpublished. |
 | Reliability | See [installation and offline checks](#installation-and-offline-checks) for results by platform. |
 | Interface | The [library and editors](docs/redesign.md#forms-and-navigation) keep the selected instance visible during scrolling and preview drafts. Verified [cover clipping](docs/redesign.md#custom-cover-preview) and [scrolling on Linux](docs/redesign.md#scrolling-with-fixed-controls). |
+| Skins | [Profile skins and server setup](docs/guide.md#profile-skins) implemented. Chank 1.8 deployed. Live generation and two-player verification remain open. |
 | Next | Verify the redesign on native Windows and interactive Linux, profile 60 Hz scrolling under load and test the [installer](docs/packaging.md) on clean Windows, including upgrade and rollback. Then finish localization and themes. |
 | Release blockers | Name clearance, project license, third-party notices and platform testing |
 | External dependency | Confirm [CurseForge API](https://docs.curseforge.com/rest-api/) access for a standalone desktop client. Keep manual import available. |
@@ -40,6 +41,8 @@ Checked items describe implemented work. Remaining acceptance tests follow below
 - [ ] **02 · Redesign acceptance** — Complete [platform and performance checks](#7-verify-before-merging) on Windows and Linux.
 - [ ] **03 · Application** — Finish concurrent write protection, recovery journals, themes, localization and error handling.
 - [x] **04 · Library** — Save profiles, avatars, covers and per-instance settings.
+- [x] **04 · Profile skins** — Validate and preview local PNGs, support classic and slim arms, keep custom avatars and offer explicit MineSkin publication, Chank pairing and a portable SkinsRestorer command.
+- [ ] **04 · Skin verification** — Use a consenting test player and live MineSkin. Check another client's view, reconnect from a second computer, and confirm the server reset.
 - [x] **05 · Vanilla** — Install, detect Java, repair files and launch offline.
 - [x] **06 · Loaders** — Pin Fabric, Quilt, Forge and NeoForge versions.
 - [x] **07 · Content** — Install local files and Modrinth projects with dependency review and undo.
@@ -189,5 +192,8 @@ Use isolated libraries. Follow the [contributor checks](CONTRIBUTING.md) and rec
 | 2026-12-31 | Refined [first run, editor previews, import, profiles and empty screens](docs/redesign.md#forms-and-navigation). Added fixed library controls, eased transitions and keyboard access to the motion preference. The median of three p95 [scrolling samples](docs/redesign.md#scrolling-with-fixed-controls) fell from 70.75 ms to 28.71 ms. |
 | 2026-12-31 | **Linux** — Passed 226 tests with four ignored, formatting, Clippy and doc checks. In Xvfb, checked the keyboard-only welcome flow, draft recovery on repeated Ctrl+N, error visibility, 35 synthetic mods, 500 instances, and portrait and wide cover drops at 100% and 150% respectively. Interactive X11 and Wayland, native chooser focus, monitor changes, 60 Hz frame presentation and sustained load remain open. |
 | 2026-12-31 | **Windows** — The GNU target cross-check passed on Linux. Native scaling, keyboard and chooser focus, custom covers, scrolling and task performance remain untested on Windows. |
+| 2026-12-31 | Added [profile skins](docs/guide.md#profile-skins), a rotating layered preview and optional server sharing. Chank 1.8 passed five Java tests and 123 panel tests. An isolated Paper 26.3 instance registered `/lolyskin`. Backed up Chank 4, deployed the update and verified the sleeping service and rejection of an invalid link over HTTPS. |
+| 2026-12-31 | **Linux** — Passed 232 tests with four ignored, formatting, Clippy and doc checks. Exercised Xvfb at 100% and 150%, including import, rotation, profile avatar and restart. An isolated HTTPS test connected the release launcher to the Chank panel with a simulated MineSkin queue and simulated player heartbeats. Verified acceptance, replay rejection and command fallback. Live MineSkin, actual player delivery and interactive Wayland remain open. |
+| 2026-12-31 | **Windows** — Both the GNU cross-check and the x64 release build passed on Linux. Native file selection, clipboard, rendering and multiplayer remain untested. |
 
 Update the handoff, checkboxes and journal after each session.

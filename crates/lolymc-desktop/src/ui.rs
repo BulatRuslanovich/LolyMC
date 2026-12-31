@@ -38,7 +38,7 @@ pub const OUTLINE: Color = color!(0x747288);
 pub const PANEL: Color = color!(0x20202b);
 pub const BASE: Color = color!(0x0f0f15);
 const GREEN: Color = color!(0x83e4bb);
-const WARN: Color = color!(0xffbd9c);
+pub const WARN: Color = color!(0xffbd9c);
 
 pub fn bold(s: &str, n: u32) -> iced::widget::Text<'_> {
     text(s)

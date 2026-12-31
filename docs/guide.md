@@ -9,6 +9,21 @@
 
 Use [Profiles](redesign/profiles.png) to switch local players or set an avatar. The advanced settings in the instance editor let you pin a profile to that instance. Changing your nickname changes your player ID and can affect inventory and permissions. Local profiles cannot join Realms or servers that require Microsoft authentication.
 
+## Profile skins
+
+Open [Profiles](redesign/profiles.png), select the player and choose **Добавить скин**. Choose a PNG or drop it while the skin importer is open. The limit is 1 MiB. A drop in the regular profile view still selects an avatar. Choose classic or slim arms for a 64 × 64 texture. Legacy 64 × 32 textures use classic arms. Rotate the model, then select **Сохранить скин**. A custom avatar takes precedence over the face from the skin.
+
+Saving is local. It does not update a Microsoft account, change the vanilla game client or upload a file. To share the skin on **Chank 4** with SkinsRestorer enabled, follow these steps.
+
+1. Join the server using the same nickname, including case. Check the instance's pinned profile if it differs from the active one.
+2. Run `/lolyskin` in game and click **Скопировать ссылку** in the private reply. Stay online. The link works once, lasts three minutes and belongs to this connection. Keep it private.
+3. In LolyMC open **Профили → Применить на сервере → Вставить ссылку**. [Check the player and panel domain](redesign/skin-confirm.png) before confirming. The launcher needs no game or admin password.
+4. Check the SkinsRestorer reply in Minecraft. The launcher can confirm queue acceptance only. After a successful change the server keeps the selection for that player, including on another computer. Other players can see it without installing LolyMC. Client skin mods may override the server's choice.
+
+For another server with [SkinsRestorer](https://skinsrestorer.net/docs/features/skin-upload), select **Команда для чата**, confirm publication, then **Скопировать команду** and paste it into game chat. The server must allow `/skin url`. Use `/skin clear` there to reset the server selection. Deleting a local skin leaves server selections intact.
+
+The first publication sends a re-encoded PNG and model to [MineSkin](https://docs.mineskin.org/docs/mineskin-api/queue-skin-generation/) with unlisted visibility. [Texture URLs can be shared](https://skinsrestorer.net/docs/integrations/mineskin). LolyMC caches the resulting ID for reuse. The Chank panel receives the ID, model and nickname. If the pairing expires, get a fresh link or copy the generated command.
+
 ## Find and launch an instance
 
 An [empty library](empty.png) offers creation, import and discovery. With [one instance](redesign/single.png), use the main button to install or play. Open mods, worlds, logs and settings from the row underneath. Review the destination, file changes and any external tools before approving installation. Progress and cancellation stay available in the library while the task runs.
