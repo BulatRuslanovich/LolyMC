@@ -4,8 +4,8 @@
 
 | Item | Status on 31 December 2026 |
 |---|---|
-| Active stages | 02 — platform acceptance, 04 — live skins, 08 — live CurseForge check and 11 — release testing |
-| Build | `1.0.0` in the workspace. [CI packages and tag releases](docs/packaging.md#github-actions) for Windows MSVC and Linux x64. Unsigned. See [release notes](docs/releases/v1.0.0.md). |
+| Active stages | 02 — platform acceptance, 04 — live skins and 08 — live CurseForge check |
+| Build | [1.0.0 published](https://github.com/BulatRuslanovich/LolyMC/releases/tag/v1.0.0) from `afd2c6f`. [CI packages](docs/packaging.md#github-actions) for Windows MSVC and Linux x64 are unsigned. Public downloads and checksums verified. |
 | Reliability | Instance writes use a lock, a [recovery journal](docs/recovery.md#recover-a-settings-change) and a previous settings copy. See [installation and offline checks](#installation-and-offline-checks). |
 | Interface | Russian and English, three [themes](docs/redesign.md#language-and-appearance), optional update checks and saved motion preferences. Checked [cover clipping](docs/redesign.md#custom-cover-preview) and [input response](docs/redesign.md#release-preparation) in isolated libraries. |
 | Skins | [Profile skins and server setup](docs/guide.md#profile-skins) implemented. Chank 1.8 deployed. Live generation and two-player verification remain open. |
@@ -55,7 +55,7 @@ Checked items describe implemented work. Remaining acceptance tests follow below
 - [x] **11 · Preparation** — Build local packages and publish one English documentation set in the repository.
 - [x] **11 · Local distribution** — Include notices, record signing status, generate checksums and provide opt-in update checks.
 - [x] **11 · Automation** — Build downloadable Windows and Linux packages on push. Verify tagged assets and include matching sources and checksums.
-- [ ] **11 · Release verification** — Confirm the public release and all four checksums. Track remaining acceptance and provenance checks separately.
+- [x] **11 · Release verification** — Confirmed the [public release](https://github.com/BulatRuslanovich/LolyMC/releases/tag/v1.0.0), all four SHA-256 values and the matching source archive. The remaining platform and provenance checks are tracked separately.
 
 ## Installation and offline checks
 
@@ -214,5 +214,8 @@ Use isolated libraries. Follow the [contributor checks](CONTRIBUTING.md) and rec
 | 2026-12-31 | Prepared 1.0.0 with a shared workspace version and tag validation. Added Windows MSVC and Linux AppImage builds on push. Only the approved first release publishes automatically. Later tags create drafts. |
 | 2026-12-31 | **Linux** — Passed 244 tests with six opt-in tests skipped, formatting, Clippy, doc checks and dependency checks with 19 duplicate warnings. Ran the 1.0.0 AppImage under Debian 12 and 13 Xvfb. Interactive displays and full-asset gameplay remain open. |
 | 2026-12-31 | **Windows** — Cross-checked and built GNU x64. Wine tested 0.0.2-dev to 1.0.0 upgrade, rollback and removal with preserved saves. Native installer UX, removable drives and gameplay still need dedicated checks. |
+| 2026-12-31 | [Tag run](https://github.com/BulatRuslanovich/LolyMC/actions/runs/52942910081) published 1.0.0 as the latest stable release. Downloaded all five assets anonymously and checked the four hashes against the manifest and GitHub. All 193 source files matched the tag. |
+| 2026-12-31 | **Windows** — Native MSVC CI passed 236 tests with six opt-in checks skipped. The published installer and portable ZIP ran under Wine 10. Verified upgrade, previous version reinstall, removal, preserved saves and registry version 1.0.0. Native graphical and gameplay checks remain open. |
+| 2026-12-31 | **Linux** — Native CI passed 244 tests with six opt-in checks skipped. The published AppImage matched the tested Debian 12 and 13 Xvfb build byte for byte. Physical display timing and full-asset gameplay remain open. |
 
 Update the handoff, checkboxes and journal after each session.
