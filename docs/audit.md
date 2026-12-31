@@ -1,20 +1,8 @@
-# Первичная проверка LolyMC, 30 декабря 2026 года
+# Compatibility audit
 
-## Подготовка проекта
+On 30 December 2026, the launcher resolved these Vanilla manifests. Counts show Windows / Linux. Isolated game trials used a reduced asset index without audio. Full gameplay remains unverified.
 
-По точному запросу имени [GitHub](https://github.com/search?q=lolymc+in%3Aname&type=repositories) и [crates.io](https://crates.io/api/v1/crates?q=lolymc) вернули 0 результатов. Запросы RDAP к Verisign для [lolymc.com](https://rdap.verisign.com/com/v1/domain/lolymc.com) и [lolymc.net](https://rdap.verisign.com/net/v1/domain/lolymc.net) вернули HTTP 404. Это разовая проверка. Домены не зарегистрированы командой проекта, товарные знаки не проверены.
-
-Для [CurseForge API](https://docs.curseforge.com/rest-api/) нужен ключ. Условия распространения ключа с открытым приложением требуют отдельного уточнения. Заявка не подавалась. Для релиза проверить [правила Minecraft](https://www.minecraft.net/en-us/usage-guidelines), включая уведомление о независимом статусе в приложении и на странице распространения.
-
-## Аудит Vanilla
-
-[Индекс Mojang](https://piston-meta.mojang.com/mc/game/version_manifest_v2.json), SHA-1 `ac508c0985ebbd0b1a57aa4dbf0bf12909264cea`. Результат относится к этой редакции. По умолчанию audit обновляет индекс. Для повтора с сохранённым индексом использовать `--offline`.
-
-- Прочитано 936 документов. Все совпали по ID и SHA-1 из индекса.
-- 349 используют старые аргументы, включая 1.12.2. 587 прошли фильтр метаданных. Самый ранний стабильный кандидат — 1.13.
-- Построены шаблоны для 587 кандидатов на каждую из двух целевых платформ. Правила ОС проверены на уровне построения списков. Фактическое наличие библиотек и запуск Minecraft не проверялись.
-
-| Vanilla | Java | Classpath Windows / Linux | Архивы natives Windows / Linux | SHA-1 JSON |
+| Version | Java | Classpath entries | Native archives | Manifest SHA-1 |
 |---|---|---|---|---|
 | 1.13 | 8 | 44 / 44 | 7 / 7 | c24c2fd37c8ca2e1c18721e2c77caf4d24c87f92 |
 | 1.16.5 | 8 | 42 / 42 | 8 / 8 | fba9f7833e858a1257d810d21a3a9e3c967f9077 |
@@ -24,22 +12,18 @@
 | 1.21.1 | 21 | 71 / 57 | 0 / 0 | 46a0d7e24a0c94496e0390bbe6e6c416d1ee16be |
 | 26.4.1 | 25 | 76 / 68 | 0 / 0 | 9e644161ef390571bf01f72f722d6a428aedbbfd |
 
-Ноль в столбце natives означает отсутствие отдельных архивов для распаковки по полю natives. В classpath могут входить платформенные JAR.
+## Reproduce
 
-Проверки из [README](../README.md) выполнены на Windows с Rust 1.99.1. Linux проверен в контейнере Debian Bookworm с Rust 1.100.1, отключённой сетью и подготовленными зависимостями. Для исходного аудита графический сеанс Linux не использовался. Внешний GitHub Actions не запускался.
-## Запуск Vanilla и установка Java
+~~~sh
+cargo run --locked --bin audit
+cargo run --locked --bin audit -- --offline
+cargo run --locked --bin preview -- 1.21.1 windows
+~~~
 
-Проверка 30 декабря 2026 года выполнена в отдельных каталогах. На Windows путь к игре содержал пробел и кириллицу. Окна игры открывались на отдельном рабочем столе Win32. На Linux использовались Debian Bookworm, Xvfb, Openbox и программный рендеринг Mesa. Загрузка файлов выполнялась с сетью. Запуски Linux выполнялись в контейнере с `--network none`.
+The first run downloads metadata. The offline run reuses the cache. Inspect `.cache/report.json` and the launch preview.
 
-В тестовых копиях индексов ресурсов исключены аудиофайлы и связанные с ними описания. Использовались соответствующие этим копиям контрольные суммы. Игровые JAR, библиотеки, шрифты и конфигурация журналирования остались исходными. Поддержка звука и скачивание полного набора ресурсов этим тестом не проверялись. Лаунчер работает с исходными манифестами. Фильтрация применялась только для изолированных испытаний.
+## Interface
 
-- Подготовлены семь версий из таблицы на каждой ОС. Инструменты проверили отсутствие необходимости в индивидуальном пути запуска для 1.13. Preview для 1.12.2 и 1.7.10 отклоняет старый формат аргументов для обеих платформ.
-- На Windows и Linux все семь версий открыли игровые окна с локальным профилем. На Windows в 1.13 через CLI проверены создание мира, сохранение и повторный вход с теми же координатами. В Linux из графического LolyMC создана сборка 1.13. В игре создан мир, выполнено сохранение, приложение перезапущено. После повторного входа подтверждены прежние координаты игрока.
-- Для Linux загружены и распакованы Temurin 8, 16, 17, 21 и 25. На Windows проверены автоматическая установка 8, 16, 17 и 21 и обнаружение системной Java 25. Использованы [API поставщика](https://api.adoptium.net/) и [проверка архивов](https://adoptium.net/installation/archives/). Библиотека Java со ссылками внутри каталогов лицензий проверена отдельно.
-- Используются указанные в [метаданных Mojang](https://piston-meta.mojang.com/mc/game/version_manifest_v2.json) настройки журналирования. Для старых версий важно учитывать [рекомендации Mojang по Log4j](https://www.minecraft.net/en-us/article/important-message--security-vulnerability-java-edition).
-- Локальный HTTP-стенд проверяет отказы соединения, докачку, полный ответ на запрос диапазона, несовпадение контрольной суммы и отмену. Внешняя сеть для этих тестов не требуется.
+The Windows debug demo at 1160 × 760 appeared in 1.30 s and 0.35 s on two runs, using about 46 and 45 MiB. Repeat on release builds before drawing conclusions. Linux checks covered X11 with Openbox and frame rendering under Weston.
 
-Без звука и без реального сетевого отключения Windows этот прогон не закрывает матрицу выпуска. В Linux предстоят проверки на физических видеокартах. Внешний GitHub Actions не запускался.
-## Fabric и Quilt
-
-На Minecraft 1.21.1 проверены [Fabric 0.20.1](https://meta.fabricmc.net/v2/versions/loader/1.21.1/0.20.1/profile/json) и [Quilt 0.30.2](https://meta.quiltmc.org/v3/versions/loader/1.21.1/0.30.2/profile/json). На Windows и Linux выполнены подготовка, проверка classpath и запуск с Java 21. Оба загрузчика зарегистрировали в журнале локальный JAR с тестовым `fabric.mod.json`, без исполняемого кода. Тест проверяет обнаружение мода, загрузку профиля и передачу управления игре. Для проверки взаимодействия модов нужен отдельный прогон с исполняемыми зависимостями. Отключение сети выполнялось в Linux. На Windows после передачи пути к файлу настроек Log4j как URI предупреждение о разборе кириллицы исчезло.
+[Empty library](empty.png) · [Grid](library.png) · [List](list.png)

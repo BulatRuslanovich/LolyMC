@@ -1,9 +1,11 @@
-# Проверка зависимостей
+# Dependency checks
 
-В корне проекта выполните `cargo deny --workspace --locked check --show-stats --hide-inclusion-graph` с cargo-deny 0.22.3. CI проверяет SHA-256 загружаемого инструмента перед запуском. Требуется доступ к реестру Cargo и базе RustSec.
+Use the CI version of `cargo-deny` (0.22.3) with the committed lockfile.
 
-Политика в `deny.toml` охватывает обе платформы x64, сборочные и тестовые зависимости. Она проверяет известные предупреждения, отозванные версии, источники и лицензии. Несколько версий одной библиотеки дают предупреждение. При разборе используйте `cargo tree --locked -d` и `cargo tree --locked -i имя@версия`. Не отключайте аудит целиком ради одной зависимости.
+~~~sh
+cargo deny --workspace --locked check --show-stats --hide-inclusion-graph
+~~~
 
-Внутренние пакеты помечены `publish = false` и исключены из проверки лицензии приватных членов workspace. Этот параметр ограничивает публикацию пакетов Cargo. Решение о лицензии LolyMC остаётся за владельцем. Исключение MPL-2.0 относится к пакету `option-ext`. Перед выпуском отдельно сверьте обязательные уведомления, шрифты Iced, исходники сторонних компонентов и лицензию runtime AppImage. Успешный запуск cargo-deny не заменяет подготовку этих материалов.
+Review duplicate version warnings and the MPL-2.0 exception for `option-ext` in [deny.toml](../deny.toml). Keep archive header validation covered when updating `zip` from 9.10.1 ([RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0548.html)).
 
-Для локальной проверки архивов используется zip 9.10.1. При импорте модпаков лаунчер проверяет соответствие каталога локальным заголовкам до извлечения. Причина проверки описана в [RustSec RUSTSEC-2026-0548](https://rustsec.org/advisories/RUSTSEC-2026-0548.html). Приложение использует собственные проверки путей, размеров и типов записей.
+Before distribution, choose a project license and prepare notices for each platform. Include bundled fonts, Iced and the AppImage runtime where applicable. See [packaging](packaging.md).

@@ -1,77 +1,29 @@
-# Резервные копии и восстановление
+# Backup and recovery
 
-[English quick reference](#english-quick-reference) · [Библиотека](../README.md) · [Перенос и корзина](relocate.md)
+Close Minecraft and LolyMC. Copy the settings folder and **every data folder**, including hidden files, to another drive. Keep the originals until you verify the copy.
 
-Закройте Minecraft перед операциями с мирами и дождитесь завершения загрузок. Если есть риск потери данных, закройте также LolyMC и сохраните независимую копию настроек, всей папки сборки и её резервов на другом диске. Оставьте исходные папки на месте до проверки результата.
-
-## Выберите, что нужно вернуть
-
-| Ситуация | Действие | Что произойдёт |
-|---|---|---|
-| Потерян прогресс в мире | **Миры и снимки → Копии миров → Восстановить → Создать мир из копии** | Появится ещё одна папка в `saves`. Текущее сохранение останется доступно |
-| Последняя замена или установка мода вызвала сбой | **Моды и ресурсы → Откат** | Лаунчер покажет обратные изменения для последней сохранённой операции. Просмотрите список и подтвердите |
-| Нужен прежний состав всей папки `mods` | **Миры и снимки → Снимки модов → Восстановить → Вернуть моды** | Папка `mods` будет заменена. Перед заменой существующей папки создаётся снимок «Перед откатом» |
-| Сборка попала в корзину | **Корзина → Посмотреть и восстановить → Восстановить** | Сборка и её резервы вернутся на прежнее место, если оно свободно |
-| Повреждены файлы игры или загрузчика | **Проверить и восстановить** в карточке сборки | Лаунчер подготовит план для компонентов игры. На загрузку недостающих файлов потребуется сеть |
-| Сборка есть на диске, но отсутствует в списке | Выберите соответствующую папку данных в настройках, затем нажмите `F5` в библиотеке | В библиотеку добавятся распознанные записи с новыми для неё идентификаторами |
-
-### До обновления Minecraft или модов
-
-1. Откройте **Миры и снимки → Миры**. Нажмите **В резерв** для нужного сохранения. Кнопка **Сделать дубликат** создаёт вторую игровую папку в `saves`. Её удобно использовать для экспериментов.
-2. Во вкладке **Снимки модов** нажмите **Создать снимок**. В снимок попадает вся папка `mods`, включая отключённые файлы. Настройки, ресурспаки, шейдеры и миры хранятся отдельно.
-3. Для смены загрузчика или версии используйте **Сделать копию** в карточке сборки. [Проверьте совместимость в копии](transfer.md) до открытия важного мира. Новая версия или отсутствие мода может изменить мир необратимо.
-
-Локальные резервы остаются на диске до ручного удаления. Их общий объём виден на соответствующей вкладке. Для защиты от отказа диска нужна отдельная копия на другом носителе. Экспорт `.mrpack` не включает сохранения миров.
-
-### После восстановления
-
-Лаунчер сверяет содержимое с сохранённой контрольной суммой. Восстановленный мир получает отдельную папку, например `Долина — восстановлено`. Если имя занято, добавляется номер. Название мира в игре может совпадать с оригиналом. Сверьте папку, которую назвал лаунчер, дату, версию Minecraft и набор модов. При необходимости нажмите **Папка** в списке миров. После запуска убедитесь, что прогресс сохранился, штатно выйдите и откройте нужную копию повторно.
-
-Если резерв повреждён, оставьте его и оригинал на месте. Проверьте другой резерв или независимую архивную копию. Сохраняйте каталог каждого резерва целиком вместе с описанием и данными.
-
-## Где лежат настройки и сборки
-
-| Режим | Папка с `lolymc.toml` | Папка данных по умолчанию |
+| Mode | Settings (`lolymc.toml`) | Default data |
 |---|---|---|
 | Windows | `%APPDATA%\LolyMC\config` | `%LOCALAPPDATA%\LolyMC\data` |
 | Linux | `~/.config/lolymc` | `~/.local/share/lolymc` |
-| Переносимый | `LolyMC-data` рядом с программой | `LolyMC-data/data` |
+| Portable | `LolyMC-data` beside the executable | `LolyMC-data/data` |
 
-В Linux действуют собственные значения `XDG_CONFIG_HOME` и `XDG_DATA_HOME`, если они указывают на абсолютные пути. К ним добавляется каталог `lolymc`. При использовании `--portable` или `portable.txt` перенесите папку `LolyMC-data` целиком. Внешние каталоги, заданные вручную, сохраняются по абсолютным путям, их нужно учитывать отдельно.
+The portable ZIP includes `portable.txt`. For a standalone binary, use `--portable`. External paths stay absolute. Back up portable data under `target` before running `cargo clean`.
 
-В папку настроек входят профили и параметры запуска в `lolymc.toml`, локальные аватары и индекс корзины `.lolymc-trash-index`. Файл `lolymc.v1.toml` может остаться после перехода с первой схемы настроек. Он отражает состояние на момент перехода.
+## Restore an instance
 
-В каждой папке данных важны следующие пути.
+| Problem | Action |
+|---|---|
+| Lost world progress | Restore a world backup into a new `saves` folder entry. Check the directory and game version, as both worlds can share a name. |
+| Broken mod update | Undo the last recorded content operation. To replace the entire `mods` folder, restore a mod snapshot. LolyMC snapshots the current folder first. |
+| Deleted instance | Reconnect the original drive, free the original destination and restore from Trash. |
+| Missing instance | Check filters, startup mode and data folder. Press `F5`, then verify Java and JVM settings. |
+| Damaged game files | Review the instance repair plan. Downloads require internet access. |
 
-- `instances/<id>/` хранит файлы отдельной сборки, включая `saves`, `mods`, `config`, `screenshots`, скрытые служебные папки и запись `lolymc.instance.toml`.
-- `backups/<id>/worlds/` и `backups/<id>/mods/` содержат резервные копии миров и снимки модов.
-- `.lolymc-trash/` содержит перемещённые в корзину сборки и их резервы. Корзина занимает место на исходном диске.
-- `.lolymc-packs/` может содержать списки файлов незавершённых импортов.
-- Для запуска без повторной загрузки сохраните и общие файлы, включая `metadata`, `versions`, `assets`, `libraries` и управляемую Java в `runtime`. В `metadata/mojang/installed` закреплены версии игры, в `metadata/loaders` — загрузчики. Если места достаточно, сохраните папку данных целиком.
+## Move an instance
 
-**Папка для новых сборок** задаёт корень с каталогом `instances`. Например, для `D:\Games\LolyMC\instances\abc` выберите `D:\Games\LolyMC`. Изменение настройки не перемещает существующие миры. Перенос одной сборки вместе с её резервами выполняется через **Переместить или удалить**. Общие файлы игры и Java при таком переносе остаются на прежнем диске.
+Changing the default folder affects new instances. Use the move action to transfer an existing instance and its backups. If interrupted, reconnect both drives and restart LolyMC. Keep temporary folders and the journal until recovery succeeds.
 
-## Если запуск или операция прервались
+## Share a log
 
-- **Библиотека не открывается.** Закройте второй экземпляр LolyMC. Проверьте, что использован тот же режим запуска, подключены нужные диски и доступна запись в папку настроек. Сохраните копию исходного `lolymc.toml` перед восстановлением настроек из своей резервной копии.
-- **Пропали записи.** Сбросьте фильтр избранного и поиск. Уточните папку данных. Приложение при поиске читает `instances/<id>/lolymc.instance.toml`. Имя каталога должно совпадать с ID записи. Из переносимой записи не восстанавливаются внешние пути к Java и аргументы JVM. Проверьте настройки перед запуском. Для [импорта из PolyMC или Prism Launcher](transfer.md) предусмотрена отдельная команда.
-- **Сборка или мир заняты.** Дождитесь штатного выхода из игры и завершения других операций. Не удаляйте файлы блокировок вручную.
-- **Прервалась установка.** Повторите проверку и перечитайте список файлов. Для прерванного [импорта модпака](curseforge.md) откройте тот же пакет и выберите **Найти в папке**, если сохранились выбранные файлы.
-- **Прервалась замена модов.** Откройте **Моды и ресурсы** для повторной проверки. Сохраните `.lolymc-content` и служебные папки восстановления. При конфликте с изменённым файлом сначала сохраните отдельную копию. [Подробности об откате](modrinth.md).
-- **Прервался перенос между дисками или операция с корзиной.** Подключите оба диска и запустите LolyMC повторно. При старте программа проверит журнал `.lolymc-relocate.json` рядом с настройками. Если восстановление остановилось, сохраните журнал и служебные папки. [Что делать после сбоя](relocate.md).
-
-## Подготовить отчёт о запуске
-
-В карточке сборки откройте **Журнал** и нажмите **Обновить**. Доступны последние сообщения консоли, `logs/latest.log` и последний найденный отчёт о сбое. Сверьте дату отчёта, так как он мог остаться от предыдущего запуска. Для больших файлов отображается фрагмент.
-
-Введите строку поиска или выберите уровень сообщений. **Экспорт…** показывает очищенную версию всех отфильтрованных строк. В предварительном просмотре остаются номера строк, уровни и типовые события. Проверьте текст, нажмите **Сохранить .txt** и выберите новое имя. Уже существующие файлы не перезаписываются. Перед передачей отчёта проверьте его повторно. [Правила для сообщений о проблемах безопасности](../SECURITY.md).
-
-## English quick reference
-
-Close the game before making backups. For a full copy, exit LolyMC and preserve both the settings folder and every data folder, including hidden files. The table above lists default paths for Windows, Linux and portable mode. Keep a separate copy on another drive. A `.mrpack` export omits worlds.
-
-- **Worlds.** Use **Миры и снимки → Миры → В резерв** to back up a world. To restore it, select **Копии миров → Восстановить → Создать мир из копии**. The restored save gets a new directory in `saves`. It may show the same in-game name as the original. Check the directory name and game version before opening it.
-- **Mods.** Use **Миры и снимки → Снимки модов → Создать снимок** to save the full `mods` directory. **Восстановить → Вернуть моды** replaces that directory. The launcher takes a snapshot of the existing directory first. To undo just the latest recorded content operation, use **Моды и ресурсы → Откат** instead.
-- **Trash.** Reconnect the original disk. Select **Корзина → Посмотреть и восстановить → Восстановить**. The original destination must be free. If a move was interrupted, reconnect both disks and restart the launcher. Keep the relocation journal and temporary directories until recovery succeeds.
-- **Missing instances.** Check the search and favorites filters, launch mode and data folder. Press `F5` in the library to find local instance records. Recheck the Java path and JVM arguments. To repair missing game components, open the instance and select **Проверить и восстановить**.
-- **Diagnostics.** Open **Журнал → Обновить**, check the date of the latest crash and filter the messages. Choose **Экспорт…**, review the sanitized text and use **Сохранить .txt** to write a new file. Review it again before sharing. [Security reporting](../SECURITY.md).
+Refresh the log, check the crash date and export sanitized text. Review it for private information before sharing. [Report sensitive issues privately](../SECURITY.md).

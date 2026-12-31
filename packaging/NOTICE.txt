@@ -5,7 +5,3 @@ Independent Minecraft Java Edition launcher.
 NOT AN OFFICIAL MINECRAFT PRODUCT.
 NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
 Minecraft, Java, loaders, mods and game assets are not included.
-
-Независимый лаунчер Minecraft Java Edition.
-Mojang и Microsoft не участвуют в разработке и не одобряли этот продукт.
-Пакет не содержит игру, Java, загрузчики модов, моды или игровые ресурсы.
