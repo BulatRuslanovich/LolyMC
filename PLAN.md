@@ -34,7 +34,7 @@ Checked items describe implemented work. Remaining acceptance tests follow below
 - [ ] **00 · Project identity** — Recheck name, domains and trademarks. Review [Minecraft usage guidelines](https://www.minecraft.net/en-us/usage-guidelines), code provenance and the proposed GPL-3.0-only license.
 - [x] **01 · Launch prototype** — Resolve manifests and preview launch arguments for [seven Vanilla versions](docs/audit.md).
 - [x] **02 · Interface prototype** — Build the native library, original logo, demo and compact view.
-- [ ] **02 · Redesign** — Complete the [interface redesign](#interface-redesign) and verify both platforms.
+- [ ] **02 · Redesign** — Complete the [interface redesign](#interface-redesign), including [mod details](#5-mod-icons-and-descriptions), and verify both platforms.
 - [ ] **03 · Application** — Finish permissions and space checks, concurrent write protection, recovery journals, themes, localization and error handling.
 - [x] **04 · Library** — Save profiles, avatars, covers and per-instance settings.
 - [x] **05 · Vanilla** — Install, detect Java, repair files and launch offline.
@@ -96,14 +96,23 @@ The current `library()` switches to Activity for any active job. Resolve the vis
 - [ ] Keep Tab order aligned with the screen. Preserve Ctrl+F, Ctrl+N, F5 and Esc. Enter in search opens the first visible result. Never launch while typing. Restore focus after dialogs.
 - [ ] Apply the same controls and progress feedback to creation, catalog, imports and instance details. Keep destructive actions separate and identify the affected instance before confirmation.
 
-### 5. Profile before optimizing
+### 5. Mod icons and descriptions
+
+- [ ] **Installed mods and catalog** — Show a 40 px icon, display name, author, version and a two-line summary. Keep enabled state and compatibility warnings visible. Use a compact single-line option for large lists.
+- [ ] **Details** — Open a side panel, or a full page in narrow windows. Show a larger icon, formatted description, dependencies, conflicts, loader, file name and project links when available. Preserve the list position and filters on return.
+- [ ] **Offline metadata** — Read authors, descriptions and declared icons from Fabric, Quilt, Forge and NeoForge archives without executing code. Prefer local metadata for installed files. Use cached provider data only for verified matches. Fall back to initials and the file name when metadata is missing.
+- [ ] **Native rendering** — Format Modrinth Markdown with Iced headings, lists, emphasis, code and clickable links. Keep plain text readable. Disable embedded HTML, scripts and automatic remote media. Open approved HTTPS links only on user action.
+- [ ] **Performance and safety** — Validate archive paths, cap decompressed bytes and decoded dimensions, and load visible icons in the background. Cache thumbnails by file or project revision. Reserve space to prevent layout shifts.
+- [ ] **Acceptance** — Test offline startup, missing and corrupt icons, multiple mods in one JAR, long descriptions and a 1,000-mod scroll while thumbnails load. Verify that replacing a JAR refreshes its details.
+
+### 6. Profile before optimizing
 
 - [ ] Measure input to visible response, frame intervals, filtering, image decoding and task updates separately. Trace the UI thread during downloads, scrolling, live log output and resize. Keep filesystem work, network, hashing and image decoding off that thread.
 - [ ] Profile `visible_entries()` in `ui.rs`. It lowercases fields and collects matching indices before slicing a 24-item page. Cache normalized fields on edits and reuse results until the query, filters or data change. Verify invalidation on rename, deletion, import and favorite changes.
 - [ ] Preserve the background image cache in `visuals.rs`. Bound decoded bytes and concurrent work. Reuse handles, discard stale results and request thumbnails at display size. Keep pagination until measurements justify virtual scrolling. Render only visible rows in large mod and log views if frame times exceed budget.
 - [ ] Coalesce frequent progress messages to at most 10 visual updates per second per job. Deliver completion and errors immediately. Bound log history in memory. Avoid continuous redraws at idle. Compare tiny-skia and GPU rendering only if profiling identifies drawing as a bottleneck.
 
-### 6. Verify before merging
+### 7. Verify before merging
 
 - [ ] Test 0, 1, 2, 24, 25 and 500 instances plus 1,000 mods. Include long names, missing covers, offline mode, concurrent activity, cancellation and errors. Check 920 × 620, 1160 × 760, 1862 × 677 and maximized windows at 100%, 125%, 150% and 200% where supported.
 - [ ] Add tests for action selection, width thresholds, filter invalidation and focus restoration. Compare screenshots for clipped text, uneven corners, stretched art and layout shifts. Verify the selected instance launches once.
@@ -130,5 +139,6 @@ Use isolated libraries. Follow the [contributor checks](CONTRIBUTING.md) and rec
 | 2026-12-31 | Tested the Windows ZIP, installer under Wine and extracted AppImage under X11. Weston rendered frames. Fixed the NSIS error flag on first install. |
 | 2026-12-31 | Consolidated documentation in English and checked local links. No new desktop tests on Windows or Linux. |
 | 2026-12-31 | Reviewed the library screenshot and Iced source. Added the UI redesign and measurement plan. Windows and Linux benchmarks remain pending. |
+| 2026-12-31 | Planned native mod icons and formatted descriptions. Windows and Linux UI tests are pending implementation. |
 
 Update the handoff, checkboxes and journal after each session.
