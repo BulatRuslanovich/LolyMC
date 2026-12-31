@@ -7,7 +7,7 @@
 | Active stages | 02 — redesign verification, 03 — reliability and 11 — release testing |
 | Build | `0.0.2-dev` on `master`. Local, unsigned, unpublished. |
 | Reliability | See [installation and offline checks](#installation-and-offline-checks) for results by platform. |
-| Interface | Adaptive library, job controls and native mod details implemented. Fixed [custom cover preview overflow](docs/redesign.md#custom-cover-preview). See [screenshots and Linux measurements](docs/redesign.md). |
+| Interface | The [library and editors](docs/redesign.md#forms-and-navigation) keep the selected instance visible during scrolling and preview drafts. Verified [cover clipping](docs/redesign.md#custom-cover-preview) and [scrolling on Linux](docs/redesign.md#scrolling-with-fixed-controls). |
 | Next | Verify the redesign on native Windows and interactive Linux, profile 60 Hz scrolling under load and test the [installer](docs/packaging.md) on clean Windows, including upgrade and rollback. Then finish localization and themes. |
 | Release blockers | Name clearance, project license, third-party notices and platform testing |
 | External dependency | Confirm [CurseForge API](https://docs.curseforge.com/rest-api/) access for a standalone desktop client. Keep manual import available. |
@@ -73,6 +73,7 @@ Checked items describe implemented work. Remaining acceptance tests follow below
 - [x] **Empty** — Show one creation action with secondary links to import or find existing instances. Hide sorting and filters. Give an empty search its own reset action.
 - [x] **One instance** — Use one featured panel. Put name, version, loader, profile, status and primary action on the left. Keep artwork on the right. Below it, offer direct access to mods, worlds, logs and settings. Keep New and Import available. Hide the duplicate tile, count, search and view switch until a second instance exists.
 - [x] **Multiple instances** — Use a compact selected row above a grid or list. Show each cover once. Keep the selected name visible when filtering, show when it is outside the results and never silently switch the launch target. Preserve filters, page, scroll and selection by ID when returning from details.
+- [x] Keep search, launch and pagination visible while scrolling multi-instance grids and lists. Reset the position on filter or view changes and allow long reports to use the whole viewport.
 - [x] **Navigation** — Keep sidebar labels stable. Group library, catalog and packs together. Put transfers and activity below them, settings at the bottom and profile in the header. Show a task count next to Activity. Give every icon a tooltip and keyboard focus.
 
 ### 3. Fix layout and visual hierarchy
@@ -91,6 +92,7 @@ Start with these dimensions in logical pixels. Adjust them after checking real t
 - [x] Clip custom cover previews before saving. Test portrait PNG and panoramic JPEG selection, cancellation, saving and restart under X11. Check rendered pixels around the action buttons and margins.
 - [x] Use a near-black background, slightly lighter panels and lavender for the main action. Distinguish selection with an outline and marker. Give hover, focus, busy, error and disabled states distinct treatments. Target 4.5:1 text contrast and 3:1 for control boundaries and focus rings.
 - [x] Replace character-count truncation with available-width layout. Keep version and loader readable, expose full names on hover and focus, and test Russian and English labels. Avoid animated backgrounds and blur.
+- [x] Group form fields and actions on first run, in profiles, settings, import and transfer. Preview instance changes with the selected profile and cover. Give empty sections a local illustration and instructions.
 
 #### Typography and icons
 
@@ -125,6 +127,7 @@ The library and instance details resolve the primary action from the selected in
 | Another job active | Keep Play if allowed | Otherwise explain the lock and link to that job |
 
 - [x] Add Tab navigation to native controls and preserve Ctrl+F, Ctrl+N, F5 and Esc. Enter in search opens the first visible result. Restore focus by ID when returning from library cards and mod details.
+- [x] Focus the name on creation, keep drafts on repeated Ctrl+N, and bring validation errors into view after submitting long forms.
 - [ ] Audit keyboard order and focus after system file choosers on Windows and Linux.
 - [x] Apply the same controls and progress feedback to creation, catalog, imports and instance details. Keep destructive actions separate and identify the affected instance before confirmation.
 
@@ -183,5 +186,8 @@ Use isolated libraries. Follow the [contributor checks](CONTRIBUTING.md) and rec
 | 2026-12-31 | **Windows** — Native UI, scaling and performance remain untested for this redesign. The cross-check ran on Linux. |
 | 2026-12-31 | Fixed [custom cover preview overflow](docs/redesign.md#custom-cover-preview) and added a tiny-skia pixel regression test. Linux passed 220 tests with four ignored, formatting, Clippy and doc checks. Tested the release build on X11 at 100% and 150%. The native Wayland file chooser remains untested. |
 | 2026-12-31 | **Windows** — The GNU target cross-check passed on Linux. Native file selection, preview clipping and saving remain untested on Windows. |
+| 2026-12-31 | Refined [first run, editor previews, import, profiles and empty screens](docs/redesign.md#forms-and-navigation). Added fixed library controls, eased transitions and keyboard access to the motion preference. The median of three p95 [scrolling samples](docs/redesign.md#scrolling-with-fixed-controls) fell from 70.75 ms to 28.71 ms. |
+| 2026-12-31 | **Linux** — Passed 226 tests with four ignored, formatting, Clippy and doc checks. In Xvfb, checked the keyboard-only welcome flow, draft recovery on repeated Ctrl+N, error visibility, 35 synthetic mods, 500 instances, and portrait and wide cover drops at 100% and 150% respectively. Interactive X11 and Wayland, native chooser focus, monitor changes, 60 Hz frame presentation and sustained load remain open. |
+| 2026-12-31 | **Windows** — The GNU target cross-check passed on Linux. Native scaling, keyboard and chooser focus, custom covers, scrolling and task performance remain untested on Windows. |
 
 Update the handoff, checkboxes and journal after each session.

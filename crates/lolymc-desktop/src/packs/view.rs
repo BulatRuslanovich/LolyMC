@@ -9,7 +9,7 @@ use crate::{
 };
 use iced::{
     Alignment, Element, Fill, border, color,
-    widget::{Column, checkbox, column, container, pick_list, row, space, text, text_input},
+    widget::{Column, checkbox, column, container, row, space, text},
 };
 use lolymc_core::packs::{Format, Source, legacy};
 use lolymc_runtime::packs::{Export, Plan};
@@ -62,22 +62,57 @@ impl App {
             Some(Review::Import(plan)) => self.import_view(col, plan),
             Some(Review::Export(plan)) => self.export_view(col, plan),
             None => {
-                col=col.push(row![bold("Добавить сборку",20),space::horizontal(),action("Из PolyMC или Prism",Msg::StartTransfer(false),false)].align_y(Alignment::Center))
-                    .push(note("Перетащите .mrpack, ZIP CurseForge или папку с manifest.json. LolyMC проверит содержимое до установки."))
-                    .push(row![
-                        control("Открыть файл",Action::Browse(Picker::File),true),
-                        control("Выбрать папку",Action::Browse(Picker::Folder),false)
-                    ].spacing(10))
-                    .push(bold("CurseForge   ·   локальный импорт", 18))
-                    .push(note("Поиск и автоматическая загрузка из CurseForge недоступны. Ключ не нужен. Откройте пакет и выберите файлы со страниц авторов."))
-                    .push(note("Чтобы продолжить прерванный импорт, откройте тот же пакет и укажите папку с ранее выбранными файлами."));
+                use crate::icons::Glyph;
+                use crate::ui::{Motif, feature, heading, panel};
+                let sources = row![
+                    control("Открыть файл", Action::Browse(Picker::File), true),
+                    control("Выбрать папку", Action::Browse(Picker::Folder), false)
+                ]
+                .spacing(10);
+                let import = column![
+                    bold("Импорт сборки", 21),
+                    note("Перетащите сюда .mrpack, ZIP CurseForge или папку с manifest.json. Перед установкой можно проверить содержимое."),
+                    sources
+                ]
+                .spacing(16);
+                let transfer = column![
+                    heading(Glyph::Import, "Из другого лаунчера"),
+                    note("Перенесите одну сборку вместе с мирами из PolyMC или Prism Launcher.")
+                ]
+                .spacing(8)
+                .width(Fill);
+                col = col.push(feature(Motif::Parcel, import)).push(panel(
+                    row![
+                        transfer,
+                        action("Перенести сборку", Msg::StartTransfer(false), false)
+                    ]
+                    .spacing(16)
+                    .align_y(Alignment::Center),
+                ));
                 if let Some(entry) = self.current() {
-                    col=col.push(space::vertical().height(8))
-                        .push(bold("Экспорт в .mrpack",20))
-                        .push(text(format!("{}   ·   Minecraft {}",entry.name,entry.version)).color(LILAC))
-                        .push(note("Проверьте список модов и ресурсов. Выберите, какие локальные файлы добавить в архив."))
-                        .push(control("Подготовить экспорт",Action::Export,false));
+                    col = col.push(panel(
+                        row![
+                            column![
+                                heading(Glyph::Packs, "Экспорт в .mrpack"),
+                                text(format!("{}   ·   Minecraft {}", entry.name, entry.version))
+                                    .color(LILAC)
+                                    .size(15)
+                                    .wrapping(text::Wrapping::WordOrGlyph),
+                                note("Выберите локальные моды и ресурсы, которые войдут в архив.")
+                            ]
+                            .spacing(8)
+                            .width(Fill),
+                            control("Подготовить экспорт", Action::Export, false)
+                        ]
+                        .spacing(16)
+                        .align_y(Alignment::Center),
+                    ));
                 }
+                col = col.push(column![
+                    bold("Импорт из CurseForge", 16),
+                    note("Поиск и автоматическая загрузка недоступны. Откройте локальный пакет и выберите файлы со страниц авторов. Ключ не нужен."),
+                    note("Чтобы продолжить импорт, откройте тот же пакет и укажите папку с уже выбранными файлами.")
+                ].spacing(6));
                 col.into()
             }
         }
@@ -105,7 +140,7 @@ impl App {
         };
         col=col.push(text(format!("{}{}   ·   Minecraft {}   ·   {loader}",doc.format.label(),release,doc.game)).color(LILAC))
             .push(text(plan.source().display().to_string()).size(14).color(MUTED))
-            .push(text_input("Название новой сборки",&self.packs.name)
+            .push(crate::ui::field("Название новой сборки",&self.packs.name)
                 .on_input(|s|Msg::Packs(Action::ChangeName(s))).padding(11))
             .push(text(format!("{prefix}   {}   ·   выбрано с диска   {}   ·   из сети или кэша   {online}   ·   осталось выбрать   {missing}",size(plan.bytes()), files.local)))
             .push(text(format!("Новая папка в {}",std::path::Path::new(&self.data.root).join("instances").display())).size(14).color(MUTED))
@@ -144,11 +179,11 @@ impl App {
         }
         col = col.push(
             row![
-                text_input("Имя файла, путь или номер проекта", &self.packs.query)
+                crate::ui::field("Имя файла, путь или номер проекта", &self.packs.query)
                     .on_input(|query| Msg::Packs(Action::Query(query)))
                     .padding(10)
                     .width(Fill),
-                pick_list(filters, Some(self.packs.filter), |f| Msg::Packs(
+                crate::ui::choice(filters, Some(self.packs.filter), |f| Msg::Packs(
                     Action::Filter(f)
                 ))
                 .padding(10)
@@ -304,7 +339,7 @@ impl App {
             .sum();
         col=col.push(bold(&plan.entry().name,21))
             .push(note("Версия модпака"))
-            .push(text_input("Например, 1.0",&self.packs.name).on_input(|s|Msg::Packs(Action::ChangeName(s))).padding(10))
+            .push(crate::ui::field("Например, 1.0",&self.packs.name).on_input(|s|Msg::Packs(Action::ChangeName(s))).padding(10))
             .push(note("Для неизменённых загрузок сохраняются ссылки и контрольные суммы. Миры, скриншоты, отключённые файлы и профили не входят в пакет."))
             .push(checkbox(choice.local).label("Добавить локальные и изменённые моды, ресурспаки и шейдеры")
                 .on_toggle(|v|Msg::Packs(Action::Local(v))))

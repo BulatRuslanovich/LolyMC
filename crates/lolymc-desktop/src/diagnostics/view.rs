@@ -5,7 +5,7 @@ use crate::{
 };
 use iced::{
     Alignment, Color, Element, Fill, Font, border, color,
-    widget::{column, container, pick_list, row, scrollable, space, text, text_input},
+    widget::{column, container, row, scrollable, text},
 };
 use lolymc_core::diagnostics::{Issue, Level};
 use lolymc_runtime::diagnostics::{Document, Source};
@@ -218,15 +218,17 @@ impl App {
         }
         let mut body = column![
             row![
-                action("Назад", Msg::Back, false),
-                space::horizontal(),
-                (!state.loading).then(|| control("Обновить", Action::Refresh, false))
+                bold("Журнал и диагностика", 28).width(Fill),
+                (!state.loading).then(|| control("Обновить", Action::Refresh, false)),
+                action("Назад", Msg::Back, false)
             ]
-            .spacing(10),
-            bold("Журнал и диагностика", 28),
-            note(self.current().map_or("", |it| &it.name))
+            .spacing(10)
+            .align_y(Alignment::Center),
+            text(self.current().map_or("", |it| &it.name))
+                .color(LILAC)
+                .size(16)
         ]
-        .spacing(12)
+        .spacing(16)
         .width(Fill);
         if state.loading {
             return body.push(note("Чтение журналов сборки…")).into();
@@ -242,7 +244,11 @@ impl App {
             );
         }
         let Some(doc) = state.document() else {
-            return body.push(note("Журналов пока нет. После запуска здесь появятся сообщения игры и отчёт, если она завершится с ошибкой.")).into();
+            return body.push(crate::ui::empty(
+                    crate::ui::Motif::Book,
+                    "Журналов пока нет",
+                    "После запуска здесь появятся сообщения игры. Если игра завершится с ошибкой, здесь же можно будет открыть отчёт.",
+                )).into();
         };
         let mut sources = row![].spacing(8);
         for file in &state.data.documents {
@@ -289,10 +295,10 @@ impl App {
         .map(Filter);
         body = body.push(
             row![
-                text_input("Поиск по журналу", &state.query)
+                crate::ui::field("Поиск по журналу", &state.query)
                     .on_input(|query| Msg::Diagnostics(Action::Search(query)))
                     .padding(10),
-                pick_list(
+                crate::ui::choice(
                     levels,
                     Some(Filter(state.level)),
                     |filter| Msg::Diagnostics(Action::Level(filter.0))

@@ -1,7 +1,6 @@
 use super::{Action, State};
 use crate::{
     App, Msg, Page,
-    icons::{Glyph, Tint},
     installer::size,
     ui::{LILAC, MUTED, PANEL, action, bold, note},
 };
@@ -54,10 +53,11 @@ impl State {
         let catalog = &self.catalog;
         let mut body = column![note("Сборки остаются на прежних дисках вместе с мирами и резервными копиями. Срок хранения не ограничен.")].spacing(12);
         if catalog.items.is_empty() && catalog.warnings.is_empty() && self.error.is_empty() {
-            return body.push(card(column![
-                bold("Корзина пуста",20),
-                note("Чтобы убрать сборку из библиотеки, откройте её карточку и выберите перемещение в корзину.")
-            ].spacing(8))).into();
+            return crate::ui::empty(
+                crate::ui::Motif::Parcel,
+                "Корзина пуста",
+                "Сюда попадают сборки, убранные из библиотеки. Их можно восстановить вместе с мирами и резервными копиями.",
+            );
         }
         let total = catalog
             .items
@@ -214,12 +214,14 @@ impl State {
 impl App {
     pub fn relocate_view(&self) -> Element<'_, Msg> {
         let state = &self.relocate;
-        let (icon, title) = if state.trash {
-            (Glyph::Trash, "Корзина")
+        let title = if state.trash {
+            "Корзина"
         } else {
-            (Glyph::Library, "Хранилище сборки")
+            "Хранилище сборки"
         };
-        let mut body = column![].width(Fill).spacing(16);
+        let mut header = row![bold(title, 28).width(Fill)]
+            .align_y(Alignment::Center)
+            .spacing(10);
         if state.active.is_none() {
             let back = if state.trash && state.preview.is_some() {
                 action("К корзине", Msg::StartRelocate(true), false)
@@ -228,29 +230,18 @@ impl App {
             } else {
                 action("К сборке", Msg::Go(Page::Details), false)
             };
-            body = body.push(
-                row![
-                    back,
-                    space::horizontal(),
-                    (!state.trash && state.success.is_empty()).then(|| action(
-                        "Корзина",
-                        Msg::StartRelocate(true),
-                        false
-                    )),
-                    (state.scan.is_none() && state.success.is_empty()).then(|| action(
-                        "Обновить",
-                        Msg::StartRelocate(state.trash),
-                        false
-                    ))
-                ]
-                .spacing(10),
-            );
+            header = header
+                .push(
+                    (!state.trash && state.success.is_empty())
+                        .then(|| action("Корзина", Msg::StartRelocate(true), false)),
+                )
+                .push(
+                    (state.scan.is_none() && state.success.is_empty())
+                        .then(|| action("Обновить", Msg::StartRelocate(state.trash), false)),
+                )
+                .push(back);
         }
-        body = body.push(
-            row![icon.draw(Tint::Accent, 28), bold(title, 29)]
-                .align_y(Alignment::Center)
-                .spacing(12),
-        );
+        let mut body = column![header].width(Fill).spacing(16);
         if !state.error.is_empty() {
             body = body.push(text(&state.error).color(color!(0xffce98)));
         }

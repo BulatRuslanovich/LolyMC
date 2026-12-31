@@ -1,14 +1,19 @@
+mod components;
+mod editor;
+mod illustration;
 use crate::{
     App, Change, Msg, Page, artwork,
     control::{Control, PanelFade, Style},
     icons::{self, Glyph, Tint},
     installer::{Action, Job, Primary, size},
-    library::PAGE_SIZE,
+    library::{PAGE_SIZE, SCROLLBAR_GAP},
 };
+pub use components::*;
 use iced::{
     Alignment, Color, Element, Fill, Font, Length, border, color, font,
-    widget::{column, container, pick_list, row, scrollable, space, stack, text, text_input},
+    widget::{column, container, row, scrollable, space, stack, text, text_input},
 };
+pub use illustration::Motif;
 use lolymc_core::loader::{Kind, Loader};
 use lolymc_runtime::storage::Entry;
 
@@ -67,7 +72,7 @@ pub fn action(label: &str, msg: Msg, active: bool) -> Control<'_> {
         Style::Action(active),
     )
 }
-fn icon_button(icon: Glyph, label: &str, msg: Msg, style: Style) -> Control<'_> {
+pub fn icon_button(icon: Glyph, label: &str, msg: Msg, style: Style) -> Control<'_> {
     let tint = match style {
         Style::Action(true) => Tint::Ink,
         Style::Switch(true) | Style::Link => Tint::Accent,
@@ -94,9 +99,8 @@ fn square(icon: Glyph, label: &str, msg: Msg, selected: bool) -> Control<'_> {
     .tip()
 }
 pub fn input<'a>(hint: &str, value: &str, change: fn(String) -> Change) -> Element<'a, Msg> {
-    text_input(hint, value)
+    field(hint, value)
         .on_input(move |value| Msg::Edit(change(value)))
-        .padding(10)
         .into()
 }
 
@@ -129,6 +133,15 @@ pub fn skeleton<'a>(rows: usize) -> Element<'a, Msg> {
         );
     }
     group.into()
+}
+
+fn page_scroll<'a>(content: impl Into<Element<'a, Msg>>) -> Element<'a, Msg> {
+    scrollable(content)
+        .id("page")
+        .on_scroll(|v| Msg::Scrolled(v.absolute_offset().y))
+        .height(Fill)
+        .width(Fill)
+        .into()
 }
 
 impl App {
@@ -218,6 +231,23 @@ impl App {
             .into();
         }
         let layout = self.layout();
+        if self.page == Page::Welcome {
+            let content = column![
+                (!self.storage_error.is_empty()).then(|| text(&self.storage_error).color(WARN)),
+                self.editor()
+            ]
+            .max_width(730)
+            .width(Fill)
+            .spacing(12);
+            return container(page_scroll(
+                container(content)
+                    .padding(if layout.short { 16 } else { 32 })
+                    .center_x(Fill),
+            ))
+            .height(Fill)
+            .style(|_| container::background(BASE))
+            .into();
+        }
         let rail = layout.rail;
         let logo = row![icons::mark(36), (!rail).then(|| bold("LolyMC", 22))]
             .align_y(Alignment::Center)
@@ -227,73 +257,71 @@ impl App {
             space::vertical().height(20)
         ]
         .spacing(4);
-        if self.page != Page::Welcome {
-            side = side
-                .push(self.nav(
-                    "Библиотека",
-                    Glyph::Library,
-                    Page::Library,
-                    Msg::Go(Page::Library),
-                    true,
-                ))
-                .push(self.nav(
-                    "Каталог",
-                    Glyph::Catalog,
-                    Page::Modrinth,
-                    Msg::Go(Page::Modrinth),
-                    false,
-                ))
-                .push(self.nav(
-                    "Пакеты",
-                    Glyph::Packs,
-                    Page::Packs,
-                    Msg::Go(Page::Packs),
-                    false,
-                ))
-                .push(container(iced::widget::rule::horizontal(1)).padding(12))
-                .push(self.nav(
-                    "Перенос",
-                    Glyph::Import,
-                    Page::Transfer,
-                    if self.transfer.active() {
-                        Msg::Go(Page::Transfer)
-                    } else {
-                        Msg::StartTransfer(false)
-                    },
-                    false,
-                ))
-                .push(self.nav(
-                    "Активность",
-                    Glyph::Activity,
-                    Page::Activity,
-                    Msg::Go(Page::Activity),
-                    true,
-                ))
-                .push(space::vertical())
-                .push(self.nav(
-                    "Корзина",
-                    Glyph::Trash,
-                    Page::Relocate,
-                    Msg::StartRelocate(true),
-                    false,
-                ))
-                .push(self.nav(
-                    "Настройки",
-                    Glyph::Settings,
-                    Page::Settings,
-                    Msg::Go(Page::Settings),
-                    true,
-                ));
-            if !rail {
-                side = side.push(
-                    container(note(if self.demo {
-                        "Демонстрация"
-                    } else {
-                        env!("CARGO_PKG_VERSION")
-                    }))
-                    .padding([8, 12]),
-                );
-            }
+        side = side
+            .push(self.nav(
+                "Библиотека",
+                Glyph::Library,
+                Page::Library,
+                Msg::Go(Page::Library),
+                true,
+            ))
+            .push(self.nav(
+                "Каталог",
+                Glyph::Catalog,
+                Page::Modrinth,
+                Msg::Go(Page::Modrinth),
+                false,
+            ))
+            .push(self.nav(
+                "Пакеты",
+                Glyph::Packs,
+                Page::Packs,
+                Msg::Go(Page::Packs),
+                false,
+            ))
+            .push(container(iced::widget::rule::horizontal(1)).padding(12))
+            .push(self.nav(
+                "Перенос",
+                Glyph::Import,
+                Page::Transfer,
+                if self.transfer.active() {
+                    Msg::Go(Page::Transfer)
+                } else {
+                    Msg::StartTransfer(false)
+                },
+                false,
+            ))
+            .push(self.nav(
+                "Активность",
+                Glyph::Activity,
+                Page::Activity,
+                Msg::Go(Page::Activity),
+                true,
+            ))
+            .push(space::vertical())
+            .push(self.nav(
+                "Корзина",
+                Glyph::Trash,
+                Page::Relocate,
+                Msg::StartRelocate(true),
+                false,
+            ))
+            .push(self.nav(
+                "Настройки",
+                Glyph::Settings,
+                Page::Settings,
+                Msg::Go(Page::Settings),
+                true,
+            ));
+        if !rail {
+            side = side.push(
+                container(note(if self.demo {
+                    "Демонстрация"
+                } else {
+                    env!("CARGO_PKG_VERSION")
+                }))
+                .padding([8, 12]),
+            );
         }
         let sidebar = container(side)
             .padding([24, if rail { 8 } else { 12 }])
@@ -321,15 +349,14 @@ impl App {
         .spacing(12)
         .max_width(1440)
         .width(Fill);
-        let area = scrollable(
-            container(page)
-                .padding([if layout.short { 16 } else { 24 }, layout.gutter as u16])
-                .center_x(Fill),
-        )
-        .id("page")
-        .on_scroll(|v| Msg::Scrolled(v.absolute_offset().y))
-        .height(Fill)
-        .width(Fill);
+        let page = container(page)
+            .padding([if layout.short { 16 } else { 24 }, layout.gutter as u16])
+            .center_x(Fill);
+        let area: Element<'_, Msg> = if self.pin_library() {
+            page.height(Fill).into()
+        } else {
+            page_scroll(page)
+        };
         let area = stack![area, Element::new(PanelFade(self.screen()))];
         container(row![sidebar, area])
             .width(Fill)
@@ -358,7 +385,15 @@ impl App {
         info.into()
     }
     fn activity(&self) -> Element<'_, Msg> {
-        let mut top = column![bold("Активность", 28)].spacing(16);
+        let mut top = column![
+            row![
+                bold("Активность", 28),
+                space::horizontal(),
+                action("К библиотеке", Msg::Go(Page::Library), false)
+            ]
+            .align_y(Alignment::Center)
+        ]
+        .spacing(20);
         if let Some(instance) = self
             .installer
             .target
@@ -368,9 +403,13 @@ impl App {
             top = top.push(bold(&instance.name, 20));
         }
         if self.job.is_some() {
-            top = top.push(self.task_info());
+            top = top.push(panel(self.task_info()));
         } else if self.status.is_empty() {
-            top = top.push(note("Здесь появятся загрузки и журнал игры"));
+            top = top.push(empty(
+                Motif::Moon,
+                "Сейчас нет активных задач",
+                "Здесь можно следить за загрузкой файлов и читать журнал запущенной игры.",
+            ));
         } else {
             top = top.push(text(&self.status));
         }
@@ -530,262 +569,7 @@ impl App {
                 ))
                 .push(scrollable(lines).height(380));
         }
-        top.push(action("К библиотеке", Msg::Go(Page::Library), false))
-            .into()
-    }
-    fn editor(&self) -> Element<'_, Msg> {
-        let f = &self.form;
-        let global = matches!(self.page, Page::Welcome | Page::Settings);
-        let mut form = column![].spacing(13).max_width(730);
-        if global {
-            if self.page == Page::Welcome {
-                form = form
-                    .push(artwork::cover(0, None, 148))
-                    .push(bold("Добро пожаловать в LolyMC", 30))
-                    .push(note(
-                        "Создайте локальный профиль. Регистрация и интернет не нужны.",
-                    ));
-            } else {
-                form = form.push(bold("Настройки", 28))
-            }
-            form=form.push(text("Игровой ник"))
-             .push(input("Например, Steve",&f.profile,Change::Profile))
-             .push(note("Новый ник создаёт отдельный профиль. На серверах у него могут быть другие права и инвентарь."))
-             .push(text("Папка для новых сборок"))
-             .push(row![input("Полный путь",&f.root,Change::Root),action("Выбрать",Msg::BrowseRoot,false)].spacing(8));
-        } else {
-            form = form
-                .push(bold(
-                    if self.page == Page::Create {
-                        "Новая сборка"
-                    } else {
-                        "Параметры сборки"
-                    },
-                    29,
-                ))
-                .push(text("Название"))
-                .push(input("Например, Мой мир", &f.name, Change::Name));
-            if self.page == Page::Create {
-                form = form.push(text("Версия Minecraft"));
-                let mut selection = row![input(
-                    "Введите версию, например 1.21.1",
-                    &f.version,
-                    Change::Version
-                )]
-                .spacing(10)
-                .align_y(Alignment::Center);
-                if !self.installer.versions.is_empty() {
-                    let opts = self
-                        .installer
-                        .versions
-                        .iter()
-                        .filter(|v| v.release || self.installer.snapshots)
-                        .map(|v| v.id.clone())
-                        .collect::<Vec<_>>();
-                    selection = selection.push(
-                        pick_list(opts, None::<String>, |v| Msg::Edit(Change::Version(v)))
-                            .placeholder("Из списка")
-                            .padding(11),
-                    );
-                }
-                if !self.demo {
-                    selection = if self.installer.loading {
-                        selection.push(note("Загрузка…"))
-                    } else {
-                        selection.push(action(
-                            if self.installer.versions.is_empty() {
-                                "Получить версии"
-                            } else {
-                                "Обновить список"
-                            },
-                            Msg::Install(Action::Refresh),
-                            false,
-                        ))
-                    };
-                }
-                form = form.push(selection);
-                if !self.installer.versions.is_empty() {
-                    form = form.push(
-                        iced::widget::checkbox(self.installer.snapshots)
-                            .label("Показывать снапшоты")
-                            .on_toggle(|v| Msg::Install(Action::Snapshots(v))),
-                    );
-                }
-                let choose = |kind| Msg::Edit(Change::Loader(kind));
-                form = form.push(text("Загрузчик")).push(
-                    row![
-                        action("Vanilla", choose(None), f.kind.is_none()),
-                        action(
-                            "Fabric",
-                            choose(Some(Kind::Fabric)),
-                            f.kind == Some(Kind::Fabric)
-                        ),
-                        action(
-                            "Quilt",
-                            choose(Some(Kind::Quilt)),
-                            f.kind == Some(Kind::Quilt)
-                        ),
-                        action(
-                            "NeoForge",
-                            choose(Some(Kind::NeoForge)),
-                            f.kind == Some(Kind::NeoForge)
-                        ),
-                        action(
-                            "Forge",
-                            choose(Some(Kind::Forge)),
-                            f.kind == Some(Kind::Forge)
-                        )
-                    ]
-                    .spacing(8),
-                );
-                if let Some(kind) = f.kind {
-                    let mut loader = row![input(
-                        "Точная версия загрузчика",
-                        &f.loader_version,
-                        Change::LoaderVersion
-                    )]
-                    .spacing(10)
-                    .align_y(Alignment::Center);
-                    let choices = self
-                        .installer
-                        .loader_choices
-                        .as_ref()
-                        .filter(|(k, game, _)| *k == kind && *game == f.version);
-                    if let Some((_, _, versions)) = choices {
-                        let list = versions
-                            .iter()
-                            .filter(|r| r.stable || self.installer.prereleases)
-                            .map(|r| r.version.clone())
-                            .collect::<Vec<_>>();
-                        loader = loader.push(
-                            pick_list(list, None::<String>, |v| {
-                                Msg::Edit(Change::LoaderVersion(v))
-                            })
-                            .placeholder("Из списка")
-                            .padding(11),
-                        );
-                    }
-                    if !self.demo {
-                        loader = if self.installer.loader_busy {
-                            loader.push(note("Загрузка…"))
-                        } else {
-                            loader.push(action(
-                                "Подобрать версию",
-                                Msg::Install(Action::LoaderList),
-                                false,
-                            ))
-                        }
-                    }
-                    form = form.push(loader);
-                    if choices.is_some() {
-                        form = form.push(
-                            iced::widget::checkbox(self.installer.prereleases)
-                                .label("Показать тестовые версии загрузчика")
-                                .on_toggle(|v| Msg::Install(Action::Prereleases(v))),
-                        );
-                    }
-                }
-            }
-            form = form.push(input("Группа (необязательно)", &f.group, Change::Group));
-        }
-        if global {
-            form = form.push(action(
-                if f.reduced_motion {
-                    "Анимации выключены"
-                } else {
-                    "Анимации включены"
-                },
-                Msg::Edit(Change::Motion(f.reduced_motion)),
-                !f.reduced_motion,
-            ));
-        }
-        if self.loading.visible && self.page == Page::Create {
-            form = form.push(skeleton(1));
-        }
-        form = form.push(action(
-            if f.advanced {
-                "Скрыть дополнительные параметры"
-            } else {
-                "Дополнительные параметры"
-            },
-            Msg::Edit(Change::Advanced),
-            false,
-        ));
-        if f.advanced {
-            if !global {
-                form = form
-                    .push(note(
-                        "Оставьте поле пустым, чтобы использовать общие настройки.",
-                    ))
-                    .push(
-                        row![
-                            input("Ник для этой сборки", &f.profile, Change::Profile),
-                            pick_list(
-                                self.data.profiles.as_slice(),
-                                self.data.profiles.iter().find(|p| **p == f.profile),
-                                |v| Msg::Edit(Change::Profile(v))
-                            )
-                            .placeholder("Из профилей")
-                            .padding(11),
-                            action(
-                                "По умолчанию",
-                                Msg::Edit(Change::Profile(String::new())),
-                                false
-                            )
-                        ]
-                        .spacing(8),
-                    )
-                    .push(note(
-                        "Ник, заданный здесь, сохранится при смене активного профиля.",
-                    ));
-                if self.page == Page::Create {
-                    form = form.push(
-                        row![
-                            input("Другая папка данных", &f.root, Change::Root),
-                            action("Выбрать", Msg::BrowseRoot, false)
-                        ]
-                        .spacing(8),
-                    )
-                }
-            }
-            if global {
-                form = form.push(text("Скорость загрузки, КиБ/с")).push(input(
-                    "0 — без ограничения",
-                    &f.limit,
-                    Change::Limit,
-                ));
-            }
-            form = form
-                .push(text("Java x64"))
-                .push(
-                    row![
-                        input("auto или путь к Java", &f.java, Change::Java),
-                        action("Выбрать", Msg::BrowseJava, false)
-                    ]
-                    .spacing(8),
-                )
-                .push(text("Оперативная память, МиБ"))
-                .push(input("По умолчанию", &f.memory, Change::Memory))
-                .push(text("Параметры JVM"))
-                .push(input("Например, -XX:+UseG1GC", &f.jvm, Change::Jvm));
-        }
-        let mut actions = row![action(
-            match self.page {
-                Page::Welcome => "Начать",
-                Page::Create => "Создать сборку",
-                _ => "Сохранить",
-            },
-            Msg::Submit,
-            true
-        )]
-        .spacing(12);
-        if self.page != Page::Welcome {
-            actions = actions.push(action("Отмена", Msg::Back, false));
-        }
-        if self.job.is_some() && self.page == Page::Create {
-            form = form.push(self.task_info());
-        }
-        form.push(actions).into()
+        top.into()
     }
     fn header(&self, populated: bool) -> Element<'_, Msg> {
         let profile = Control::new(
@@ -828,6 +612,14 @@ impl App {
         .align_y(Alignment::Center)
         .spacing(12)
         .into()
+    }
+    // A long error or task report needs the whole viewport. Otherwise only
+    // scroll the cards so the launch target and filters stay in reach.
+    fn pin_library(&self) -> bool {
+        self.page == Page::Library
+            && self.data.instances.len() > 1
+            && self.storage_error.is_empty()
+            && self.current().is_some_and(|it| !self.has_feedback(it))
     }
     fn library(&self) -> Element<'_, Msg> {
         let layout = self.layout();
@@ -996,7 +788,14 @@ impl App {
             }
             cards = cards.push(line);
         }
-        page.push(cards).into()
+        if self.pin_library() {
+            page.push(page_scroll(
+                container(cards).padding(iced::Padding::ZERO.right(SCROLLBAR_GAP)),
+            ))
+            .into()
+        } else {
+            page.push(cards).into()
+        }
     }
 
     fn card(&self, idx: usize) -> Element<'_, Msg> {
@@ -1150,20 +949,20 @@ impl App {
         }
         buttons.into()
     }
+    fn has_feedback(&self, it: &Entry) -> bool {
+        self.primary(it) == Primary::Locked
+            || (!self.running
+                && self.same_target()
+                && !self.status.is_empty()
+                && (self.job.is_some()
+                    || self.installer.failed
+                    || self.installer.preview.is_none()))
+    }
     fn feedback(&self, it: &Entry) -> Option<Element<'_, Msg>> {
+        if !self.has_feedback(it) {
+            return None;
+        }
         let locked = self.primary(it) == Primary::Locked;
-        if self.running && !locked {
-            return None;
-        }
-        if !locked
-            && (!self.same_target()
-                || self.status.is_empty()
-                || (self.job.is_none()
-                    && !self.installer.failed
-                    && self.installer.preview.is_some()))
-        {
-            return None;
-        }
         let mut info = column![].spacing(8);
         let mut status = if locked {
             let target = self
@@ -1292,9 +1091,16 @@ impl App {
                     .id(format!("shortcut-{page:?}")),
             );
         }
-        column![bold("Управление сборкой", 20), links]
-            .spacing(16)
-            .into()
+        let memory = self
+            .current()
+            .map(|it| it.settings(&self.data.defaults()).memory_mib);
+        let header = row![
+            bold("Управление сборкой", 20),
+            space::horizontal(),
+            memory.map(|mib| text(format!("Память   {mib} МиБ")).size(14).color(MUTED))
+        ]
+        .align_y(Alignment::Center);
+        column![header, links].spacing(16).into()
     }
     fn details(&self) -> Element<'_, Msg> {
         let Some(it) = self.current() else {
@@ -1327,7 +1133,7 @@ impl App {
                     "Демонстрационные данные. Для игры откройте обычный режим.",
                 ))
                 .push(
-                    text_input("Найти мод", &self.mod_query)
+                    field("Найти мод", &self.mod_query)
                         .on_input(Msg::SearchMods)
                         .padding(12),
                 );
@@ -1350,12 +1156,6 @@ impl App {
             }
         } else {
             col = col.push(self.featured(it)).push(self.shortcuts());
-            let settings = it.settings(&self.data.defaults());
-            col = col.push(
-                text(format!("Память   {} МиБ", settings.memory_mib))
-                    .color(MUTED)
-                    .size(14),
-            );
             if !self.installed(it) {
                 col = col.push(note(
                     "Перед загрузкой вы увидите размер, папку установки и список изменений.",
@@ -1391,5 +1191,26 @@ impl App {
                 ));
         }
         col.into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multi_instance_controls_stay_visible_until_a_report_needs_room() {
+        let mut app = App::demo();
+        assert!(app.pin_library());
+        let _ = app.update(Msg::Layout(true));
+        assert!(app.pin_library());
+        app.storage_error = "error".repeat(500);
+        assert!(!app.pin_library());
+        app.storage_error.clear();
+        let it = app.current().unwrap().clone();
+        app.start_job(&it, "checking".into());
+        assert!(!app.pin_library());
+        app.finish_job(Err("offline".into()), "", "");
+        assert!(!app.pin_library());
     }
 }

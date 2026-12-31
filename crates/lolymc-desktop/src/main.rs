@@ -21,7 +21,7 @@ mod ui;
 mod visuals;
 mod worlds;
 use forms::{Change, Form};
-use iced::{Element, Task, Theme};
+use iced::{Element, Task};
 use lolymc_runtime::{
     Result as RuntimeResult,
     launch::{Cancel, Progress},
@@ -34,7 +34,14 @@ fn main() -> iced::Result {
         || {
             let mut app = App::new();
             app.apply_motion();
-            let task = app.refresh_visuals();
+            let task = if app.page == Page::Welcome {
+                Task::batch([
+                    iced::widget::operation::focus("profile-nick"),
+                    iced::widget::operation::select_all("profile-nick"),
+                ])
+            } else {
+                app.refresh_visuals()
+            };
             (app, task)
         },
         App::update,
@@ -52,7 +59,7 @@ fn main() -> iced::Result {
         min_size: Some(iced::Size::new(920., 620.)),
         ..Default::default()
     })
-    .theme(|_: &App| Theme::Dark)
+    .theme(ui::theme)
     .run()
 }
 
@@ -116,7 +123,7 @@ enum Msg {
     FlushDrops,
     BrowseRoot,
     BrowseJava,
-    Chosen(Option<Change>),
+    Chosen(Page, &'static str, Option<Change>),
     Back,
     Focus(bool),
     Play,
@@ -403,10 +410,19 @@ impl App {
         );
         let find = matches!(msg, Msg::Find);
         let before = self.screen();
-        let page_turn = matches!(
-            msg,
-            Msg::LibraryPage(_) | Msg::Content(content::Action::Offset(_))
-        );
+        let clearing_search = self.page == Page::Library
+            && !self.query.is_empty()
+            && matches!(msg, Msg::Back | Msg::EscapeInput);
+        let page_turn = clearing_search
+            || matches!(
+                msg,
+                Msg::LibraryPage(_)
+                    | Msg::Content(content::Action::Offset(_))
+                    | Msg::Search(_)
+                    | Msg::FilterFavorites
+                    | Msg::ResetFilter
+                    | Msg::Layout(_)
+            );
         let mut clicked = match &msg {
             Msg::OpenFirst => Some("library-search".to_owned()),
             Msg::Select(i) => self
@@ -424,9 +440,19 @@ impl App {
             }
             _ => None,
         };
+        let submitting = matches!(msg, Msg::Submit);
         let task = self.handle(msg).unwrap_or_else(|e| {
             self.storage_error = e.to_string();
-            Task::none()
+            if submitting {
+                // Validation errors appear above the form, even when Save is below the fold.
+                self.view_state.y = 0.;
+                iced::widget::operation::snap_to(
+                    "page",
+                    iced::widget::operation::RelativeOffset::START,
+                )
+            } else {
+                Task::none()
+            }
         });
         let mut tasks = vec![task];
         if before.page != self.page || page_turn {
@@ -449,6 +475,9 @@ impl App {
             } else {
                 tasks.push(navigation);
             }
+        }
+        if before.page != Page::Create && after.page == Page::Create {
+            tasks.push(iced::widget::operation::focus("instance-name"));
         }
         if icons || before != after {
             tasks.push(self.refresh_icons());
@@ -504,13 +533,15 @@ impl App {
             }
             Msg::ResetFilter => {
                 self.reset_filter();
-                return Ok(self.refresh_visuals());
             }
             Msg::Go(Page::Modrinth) if !self.demo => return Ok(self.open_modrinth()),
             Msg::Go(Page::Content) if !self.demo => return Ok(self.open_content()),
             Msg::Go(Page::Worlds) if !self.demo => return Ok(self.open_worlds()),
             Msg::Go(Page::Diagnostics) if !self.demo => return Ok(self.open_diagnostics()),
             Msg::Go(Page::Packs) if !self.demo => return Ok(self.open_packs()),
+            Msg::Go(Page::Create) if self.page == Page::Create => {
+                return Ok(iced::widget::operation::focus("instance-name"));
+            }
             Msg::Go(page) => {
                 self.go(page);
                 if page == Page::Create && self.installer.versions.is_empty() {
@@ -545,7 +576,6 @@ impl App {
                 self.offset = 0;
                 self.query.clear();
                 self.refilter();
-                return Ok(self.refresh_visuals());
             }
             Msg::Back => match self.page {
                 Page::Welcome | Page::Library => {}
@@ -615,6 +645,7 @@ impl App {
                 }
             }
             Msg::BrowseRoot => {
+                let page = self.page;
                 return Ok(Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
@@ -623,10 +654,11 @@ impl App {
                             .await
                             .and_then(|f| f.path().to_str().map(|p| Change::Root(p.to_string())))
                     },
-                    Msg::Chosen,
+                    move |change| Msg::Chosen(page, "browse-root", change),
                 ));
             }
             Msg::BrowseJava => {
+                let page = self.page;
                 return Ok(Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
@@ -635,11 +667,17 @@ impl App {
                             .await
                             .and_then(|f| f.path().to_str().map(|p| Change::Java(p.to_string())))
                     },
-                    Msg::Chosen,
+                    move |change| Msg::Chosen(page, "browse-java", change),
                 ));
             }
-            Msg::Chosen(Some(change)) => self.form.edit(change),
-            Msg::Chosen(None) => {}
+            Msg::Chosen(page, control, change) => {
+                if self.page == page {
+                    if let Some(change) = change {
+                        self.form.edit(change);
+                    }
+                    return Ok(iced::widget::operation::focus(control));
+                }
+            }
             Msg::Select(i) => {
                 if let Some(item) = self.data.instances.get(i) {
                     let mut next = self.data.clone();
@@ -649,7 +687,13 @@ impl App {
                     return Ok(self.refresh_visuals());
                 }
             }
-            Msg::Edit(change) => self.form.edit(change),
+            Msg::Edit(change) => {
+                let profile_changed = matches!(change, Change::Profile(_));
+                self.form.edit(change);
+                if profile_changed && matches!(self.page, Page::Create | Page::Edit) {
+                    return Ok(self.refresh_visuals());
+                }
+            }
             Msg::Submit => {
                 self.submit()?;
                 return Ok(self.refresh_visuals());
@@ -691,7 +735,6 @@ impl App {
                 self.favorites = !self.favorites;
                 self.refilter();
                 self.offset = 0;
-                return Ok(self.refresh_visuals());
             }
             Msg::SwitchProfile(nick) => {
                 if self.data.profiles.contains(&nick) {
@@ -716,7 +759,6 @@ impl App {
                 self.query = v;
                 self.refilter();
                 self.offset = 0;
-                return Ok(self.refresh_visuals());
             }
             Msg::Find => {
                 if self.page != Page::Library {
@@ -769,6 +811,42 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refocusing_creation_preserves_the_draft_and_invalid_submit_reveals_the_error() {
+        let mut app = App::demo();
+        for msg in [
+            Msg::Go(Page::Create),
+            Msg::Edit(Change::Name("Draft".into())),
+            Msg::Go(Page::Create),
+            Msg::Scrolled(410.),
+            Msg::Submit,
+        ] {
+            let _ = app.update(msg);
+        }
+        assert_eq!(app.page, Page::Create);
+        assert_eq!(app.form.name, "Draft");
+        assert!(!app.storage_error.is_empty());
+        assert_eq!(app.view_state.y, 0.);
+    }
+    #[test]
+    fn cancelled_and_late_file_choices_leave_the_current_form_intact() {
+        let mut app = App::demo();
+        let _ = app.update(Msg::Go(Page::Settings));
+        let _ = app.update(Msg::Chosen(
+            Page::Settings,
+            "browse-java",
+            Some(Change::Java("test".into())),
+        ));
+        let _ = app.update(Msg::Chosen(Page::Settings, "browse-java", None));
+        assert_eq!(app.form.java, "test");
+        let _ = app.update(Msg::Go(Page::Create));
+        let _ = app.update(Msg::Chosen(
+            Page::Settings,
+            "browse-java",
+            Some(Change::Java("stale".into())),
+        ));
+        assert!(app.form.java.is_empty());
+    }
     #[test]
     fn progress_resets_on_failure() {
         let mut app = App::demo();

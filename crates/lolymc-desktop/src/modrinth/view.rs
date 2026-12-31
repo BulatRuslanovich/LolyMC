@@ -6,7 +6,7 @@ use crate::{
 };
 use iced::{
     Alignment, Element, Fill, border, color,
-    widget::{column, container, pick_list, row, space, text, text_input},
+    widget::{column, container, row, space, text},
 };
 use lolymc_core::{
     content::Kind,
@@ -129,8 +129,11 @@ impl State {
         let mut categories = row![].spacing(8);
         for kind in Kind::ALL {
             if kind != Kind::Mod || mods {
-                categories =
-                    categories.push(control(kind.title(), Action::Kind(kind), kind == self.kind));
+                categories = categories.push(crate::ui::tab(
+                    kind.title(),
+                    Msg::Modrinth(Action::Kind(kind)),
+                    kind == self.kind,
+                ));
             }
         }
         categories = categories.push(space::horizontal()).push(control(
@@ -145,12 +148,12 @@ impl State {
         let mut page = column![
             categories,
             row![
-                text_input("Название или ключевые слова", &self.query)
+                crate::ui::field("Название или ключевые слова", &self.query)
                     .on_input(|s| Msg::Modrinth(Action::Query(s)))
                     .on_submit(Msg::Modrinth(Action::Search(0)))
                     .padding(11)
                     .width(Fill),
-                pick_list(Order::ALL, Some(self.order), |v| Msg::Modrinth(
+                crate::ui::choice(Order::ALL, Some(self.order), |v| Msg::Modrinth(
                     Action::Order(v)
                 ))
                 .padding(11),
@@ -172,15 +175,15 @@ impl State {
             page = page.push(control("К установленным файлам", Action::Back, false));
         }
         let Some(results) = &self.hits else {
-            return page
-                .push(note(
-                    "Поиск учитывает версию игры и загрузчик. Пустой запрос покажет каталог.",
-                ))
-                .into();
+            if self.busy.is_none() && self.error.is_empty() {
+                page = page.push(crate::ui::empty(
+                    crate::ui::Motif::Compass,
+                    "Поиск в Modrinth",
+                    "Введите название проекта или нажмите «Найти» для просмотра каталога. Версия игры и загрузчик уже учтены.",
+                ));
+            }
+            return page.into();
         };
-        if results.hits.is_empty() {
-            page = page.push(note("Совпадений нет. Измените запрос или категорию."));
-        }
         let mut navigation = row![
             text(format!(
                 "Найдено {}    ·    Страница {}",
@@ -207,7 +210,18 @@ impl State {
                 false,
             ));
         }
-        page = page.push(navigation);
+        if self.offset > 0 || !results.hits.is_empty() {
+            page = page.push(navigation);
+        }
+        if results.hits.is_empty() {
+            return page
+                .push(crate::ui::empty(
+                    crate::ui::Motif::Compass,
+                    "Ничего не найдено",
+                    "Попробуйте другое название или категорию.",
+                ))
+                .into();
+        }
         for hit in &results.hits {
             let mut details = column![line(&hit.title, 17, MEDIUM, INK)]
                 .spacing(4)

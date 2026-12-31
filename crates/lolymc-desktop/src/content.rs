@@ -12,7 +12,7 @@ use crate::{
 };
 use iced::{
     Alignment, Element, Fill, Task, color,
-    widget::{column, container, pick_list, row, space, text, text_input},
+    widget::{column, container, row, space, text},
 };
 use lolymc_core::modrinth::Replacement;
 use lolymc_runtime::{
@@ -517,8 +517,9 @@ impl App {
                     false
                 )
             ]
-            .spacing(10),
-            text(&entry.name).size(17).color(LILAC)
+            .spacing(10)
+            .align_y(Alignment::Center),
+            text(&entry.name).size(16).color(LILAC)
         ]
         .spacing(13);
         if let Some((phase, cancel)) = &state.busy {
@@ -591,7 +592,12 @@ impl App {
             return col.push(details).into();
         }
         let mut controls = row![
-            button("Добавить файлы", Action::Browse(None), true),
+            crate::ui::icon_button(
+                crate::icons::Glyph::Plus,
+                "Добавить файлы",
+                Msg::Content(Action::Browse(None)),
+                Style::Action(true)
+            ),
             action("Modrinth", Msg::Go(Page::Modrinth), false),
             if let Some((Phase::Scan, cancel)) = &state.busy {
                 if cancel.check().is_ok() {
@@ -607,15 +613,32 @@ impl App {
         if state.inventory.can_undo {
             controls = controls.push(button("Откат", Action::Prepare(Operation::Undo), false))
         }
+        if state.inventory.files.is_empty() && state.busy.is_none() {
+            for warning in &state.inventory.warnings {
+                col = col.push(note(warning));
+            }
+            let prompt = column![
+                bold("Добавьте первые файлы", 20),
+                note("Перетащите JAR или ZIP в окно или выберите проект на Modrinth. Перед установкой можно проверить изменения."),
+                controls
+            ].spacing(16);
+            return col
+                .push(crate::ui::feature(crate::ui::Motif::Parcel, prompt))
+                .into();
+        }
         col = col.push(controls).push(note(
-            "Перетащите JAR или ZIP в окно. Откат хранит одну последнюю операцию на диске.",
+            "Перетащите JAR или ZIP в окно. Можно отменить последнее изменение файлов.",
         ));
-        let mut kinds =
-            row![button("Все", Action::Filter(None), state.filter.is_none())].spacing(8);
+        let mut kinds = row![crate::ui::tab(
+            "Все",
+            Msg::Content(Action::Filter(None)),
+            state.filter.is_none()
+        )]
+        .spacing(8);
         for kind in Kind::ALL {
-            kinds = kinds.push(button(
+            kinds = kinds.push(crate::ui::tab(
                 kind.title(),
-                Action::Filter(Some(kind)),
+                Msg::Content(Action::Filter(Some(kind))),
                 state.filter == Some(kind),
             ))
         }
@@ -630,11 +653,11 @@ impl App {
         ));
         col = col.push(kinds).push(
             row![
-                text_input("Название, ID, источник или имя файла", &state.query)
+                crate::ui::field("Название, ID, источник или имя файла", &state.query)
                     .on_input(|s| Msg::Content(Action::Search(s)))
                     .padding(11)
                     .width(Fill),
-                pick_list(
+                crate::ui::choice(
                     [
                         Status::All,
                         Status::Enabled,
@@ -653,13 +676,6 @@ impl App {
         }
         let count = state.filtered.len();
         if count == 0 {
-            if state.inventory.files.is_empty() {
-                return col
-                    .push(note(
-                        "В сборке пока нет файлов. Добавьте JAR или ZIP либо откройте Modrinth.",
-                    ))
-                    .into();
-            }
             return col
                 .push(
                     row![

@@ -6,6 +6,7 @@ use iced::{
 use std::time::Duration;
 
 pub const PAGE_SIZE: usize = 24;
+pub const SCROLLBAR_GAP: f32 = 12.;
 
 #[derive(Default)]
 pub struct State {
@@ -127,7 +128,7 @@ impl Layout {
         }
     }
     pub fn columns(self) -> usize {
-        ((self.width + 16.) / 236.).floor().max(1.) as usize
+        ((self.width - SCROLLBAR_GAP + 16.) / 236.).floor().max(1.) as usize
     }
 }
 
@@ -247,7 +248,7 @@ mod tests {
             assert_eq!(layout.rail, width < 1100);
             let columns = layout.columns() as f32;
             assert!(layout.width <= 1440.);
-            assert!((layout.width + 16.) / columns - 16. >= 220.);
+            assert!((layout.width - SCROLLBAR_GAP + 16.) / columns - 16. >= 220.);
             assert!(layout.short);
         }
         assert_eq!(Layout::new(920., 620.).columns(), 3);
@@ -307,6 +308,23 @@ mod tests {
         );
         assert!(app.job.is_none());
     }
+    #[test]
+    fn new_results_start_at_the_top_even_if_the_previous_list_was_scrolled() {
+        let mut app = App::demo();
+        for change in [
+            Msg::Search("лес".into()),
+            Msg::EscapeInput,
+            Msg::FilterFavorites,
+            Msg::ResetFilter,
+            Msg::Layout(true),
+        ] {
+            let _ = app.update(Msg::Scrolled(400.));
+            let _ = app.update(change);
+            assert_eq!(app.view_state.y, 0.);
+            assert_eq!(app.current().unwrap().id, "demo-0");
+        }
+    }
+
     #[test]
     fn primary_is_bound_to_runtime_permissions_and_original_target() {
         let mut lib = Library::new("test".into());

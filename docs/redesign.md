@@ -13,6 +13,16 @@ The main action belongs to the instance named on the panel. During installation 
 
 [Empty library](empty.png) · [Grid](library.png) · [Compact list](list.png) · [Keyboard shortcuts](guide.md#library-shortcuts)
 
+## Forms and navigation
+
+The [welcome screen](redesign/welcome.png) opens with the default nickname selected. Type to replace it. The [instance editor](redesign/create.png) shows the card while you choose a name, version and loader. Advanced settings include profile, Java, memory and JVM options. Repeating `Ctrl+N` focuses the name and keeps the draft. A failed submission scrolls back to the error.
+
+![Instance creation with a Fabric card preview](redesign/create.png)
+
+[Profiles](redesign/profiles.png) and [package import](redesign/packs.png) group related actions. The [worlds screen](redesign/worlds.png) shows how to populate an empty list. The launcher draws five small pixel illustrations locally and caches the image handles. Hover, press, panel and cover transitions ease out over their existing durations. The motion preference applies when saved.
+
+In a [scrolled library at 920 × 620](redesign/scroll.png), the selected instance, search box and pagination stay in view. Only the cards move. The grid reserves 12 px beside the scrollbar and keeps a minimum card width of 220 px. While showing an error or task report, the entire page can scroll so long messages remain readable.
+
 ## Custom cover preview
 
 Open an instance, choose a portrait PNG or a wide JPEG and scroll to the preview. At `0e8610a`, the preview could paint outside its frame and cover nearby controls. The preview now uses the same clipping as the saved cover. Save and Cancel stay above it.
@@ -20,6 +30,8 @@ Open an instance, choose a portrait PNG or a wide JPEG and scroll to the preview
 [Before](redesign/cover-preview-before.png) · [After](redesign/cover-preview-after.png)
 
 The Linux X11 release check used the Zenity file picker with a 320 × 1280 PNG and a 3000 × 260 JPEG. It covered scrolling, resizing to 920 × 620, saving, canceling a replacement, restarting and switching between grid and list. The original cover stayed byte-for-byte identical after cancellation. At 150% scale with reduced motion, the wide cover stayed within the preview and persisted after a restart. A headless tiny-skia regression test checks the actual pixels outside the preview for both aspect ratios.
+
+The follow-up X11 check used drag and drop. A portrait PNG was saved at 920 × 620, then checked in the editor, grid and compact list. After restarting at 150% with reduced motion, a panoramic JPEG stayed inside the preview. Canceling the replacement preserved the original file checksum.
 
 ## Installed mods
 
@@ -57,6 +69,19 @@ Each run sent 60 wheel ticks per second, reversing every ten ticks for 30 second
 | Cached thumbnails | 68.04 ms | 68.34 ms | 67.18 ms |
 
 The longest observed gap after the change was 103.3 ms. This method can miss changes and Xvfb has no physical refresh cycle. The 20 ms frame target remains open.
+
+### Scrolling with fixed controls
+
+A follow-up compared `487e8a5` with the fixed library controls in release builds. The same 500-instance fixture, window, Xvfb server and 30-second wheel pattern were used without concurrent builds. The probe sampled a single column of pixels in the scrolling area and counted at most one visible change per tick. No downloads or game were running.
+
+| Build | p95 gap, run 1 | Run 2 | Run 3 | Longest gap | RSS after run 3 |
+|---|---|---|---|---|---|
+| `487e8a5` | 70.65 ms | 70.75 ms | 77.69 ms | 108.14 ms | 28,696 KiB |
+| Fixed controls | 29.83 ms | 28.06 ms | 28.71 ms | 51.54 ms | 29,312 KiB |
+
+The median of the three p95 gaps fell from 70.75 ms to 28.71 ms. These are intervals between visible changes in the sampled pixels. Measuring presented frames and input latency still requires a physical display.
+
+### Remaining checks
 
 - **Linux** — Repeat on interactive X11 and Wayland with a 60 Hz display, fractional Wayland scaling, live downloads, log traffic, resize and minimized windows. Trace the UI thread, measure frame presentation and check system motion preferences.
 - **Windows** — The GNU target compiled on Linux. Native scaling, monitor changes, keyboard interaction, installation, performance and game startup still need Windows hardware.

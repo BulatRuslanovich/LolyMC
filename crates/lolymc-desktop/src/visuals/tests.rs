@@ -123,6 +123,37 @@ fn avatar_and_cover_use_the_confirmed_preview_and_allow_cancelled_removal() {
 }
 
 #[test]
+fn editing_loads_the_saved_thumbnail_and_the_chosen_profile_without_saving_changes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = library(tmp.path());
+    send(&mut app, Msg::Go(Page::Profiles));
+    send(&mut app, Msg::Visuals(Action::Nick("Birch".into())));
+    send(&mut app, Msg::Visuals(Action::Add));
+    let file = picture_file(tmp.path());
+    let task = app.drop_picture(file.clone());
+    finish(&mut app, task);
+    send(&mut app, Msg::Visuals(Action::Confirm));
+    send(&mut app, Msg::SwitchProfile("Steve".into()));
+    send(&mut app, Msg::Select(0));
+    let task = app.drop_picture(file);
+    finish(&mut app, task);
+    send(&mut app, Msg::Visuals(Action::Confirm));
+    let saved = app.data.clone();
+    let cover = app.cover_slot(0).unwrap();
+    let avatar = app.avatar_slot("Birch").unwrap();
+    send(&mut app, Msg::Go(Page::Edit));
+    assert!(app.visuals.cached(cover.clone(), true).is_some());
+    assert!(app.visuals.cached(cover.clone(), false).is_none());
+    send(&mut app, Msg::Edit(Change::Profile("Birch".into())));
+    assert!(app.visuals.cached(avatar.clone(), false).is_some());
+    send(&mut app, Msg::Back);
+    assert_eq!(app.page, Page::Details);
+    assert_eq!(app.data, saved);
+    assert!(app.visuals.cached(cover, false).is_some());
+    assert!(app.visuals.cached(avatar, false).is_none());
+}
+
+#[test]
 fn delayed_preview_cannot_cross_instances_or_overwrite_a_new_selection() {
     let tmp = tempfile::tempdir().unwrap();
     let mut app = library(tmp.path());

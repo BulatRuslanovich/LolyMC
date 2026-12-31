@@ -3,12 +3,12 @@
 //! cannot change what the user confirmed.
 use crate::{
     App, Msg, Page,
-    ui::{LILAC, MUTED, PANEL, action, bold, note},
+    ui::{LILAC, MUTED, action, bold, note},
 };
 use iced::{
     Alignment, Element, Fill, Task, border, color,
     futures::channel::oneshot,
-    widget::{column, container, image, image::Handle, row, space, text, text_input},
+    widget::{column, container, image, image::Handle, row, space, text},
 };
 use lolymc_core::launch::offline_id;
 use lolymc_runtime::visuals::{Pixels, Prepared, Slot};
@@ -133,12 +133,26 @@ impl App {
         {
             wanted.push((slot, false));
         }
+        if self.page == Page::Edit
+            && let Some(slot) = self.cover_slot(self.selected())
+        {
+            wanted.push((slot, true));
+        }
         if self.page == Page::Library && self.data.instances.len() > 1 {
             let (visible, _) = self.visible_entries();
             for &index in visible {
                 if let Some(slot) = self.cover_slot(index) {
                     wanted.push((slot, true));
                 }
+            }
+        }
+        if matches!(self.page, Page::Create | Page::Edit) {
+            let profile = self.form.profile.trim();
+            if profile != self.data.nick
+                && self.data.profiles.iter().any(|nick| nick == profile)
+                && let Some(slot) = self.avatar_slot(profile)
+            {
+                wanted.push((slot, false));
             }
         }
         if self.page == Page::Profiles {
@@ -442,29 +456,29 @@ impl App {
     }
 
     pub fn profiles_view(&self) -> Element<'_, Msg> {
+        use crate::ui::{field, heading, panel};
+        let active = row![
+            self.avatar(&self.data.nick, 68),
+            column![
+                text("Активный профиль").size(14).color(LILAC),
+                bold(&self.data.nick, 22)
+            ]
+            .spacing(5)
+            .width(Fill),
+            (!self.demo).then(|| self.cover_controls())
+        ]
+        .spacing(16)
+        .align_y(Alignment::Center);
         let mut list = column![
             row![
-                bold("Профили", 29),
+                bold("Профили", 28),
                 space::horizontal(),
                 action("К библиотеке", Msg::Go(Page::Library), false)
             ]
             .align_y(Alignment::Center),
-            container(
-                row![
-                    self.avatar(&self.data.nick, 66),
-                    column![bold(&self.data.nick, 23), note("Активный профиль")].spacing(5)
-                ]
-                .align_y(Alignment::Center)
-                .spacing(16)
-            )
-            .width(Fill)
-            .padding(18)
-            .style(|_| container::background(PANEL).border(border::rounded(12))),
+            panel(active)
         ]
         .spacing(16);
-        if !self.demo {
-            list = list.push(self.cover_controls());
-        }
         if let Some(entry) = self.current()
             && !entry.overrides.profile.is_empty()
         {
@@ -477,13 +491,15 @@ impl App {
                 .size(15),
             );
         }
-        list = list.push(bold("Другой игрок", 19))
-            .push(note("Каждому нику соответствует свой локальный UUID. При смене ника могут измениться инвентарь и права на сервере."))
-            .push(row![
-                text_input("Ник нового профиля", &self.visuals.nick)
-                    .padding(11).on_input(|s| Msg::Visuals(Action::Nick(s))).on_submit(Msg::Visuals(Action::Add)),
-                action("Создать и выбрать", Msg::Visuals(Action::Add), true)
-            ].spacing(10));
+        list = list.push(panel(column![
+            heading(crate::icons::Glyph::Plus,"Новый профиль"),
+            row![field("Игровой ник", &self.visuals.nick).on_input(|s| Msg::Visuals(Action::Nick(s))).on_submit(Msg::Visuals(Action::Add)),
+                action("Создать и выбрать", Msg::Visuals(Action::Add), true)].spacing(12),
+            note("Каждому нику соответствует свой локальный UUID. При смене ника могут измениться инвентарь и права на сервере.")
+        ].spacing(12)));
+        if self.data.profiles.len() > 1 {
+            list = list.push(bold("Другие профили", 20));
+        }
         if self.demo && !self.visuals.error.is_empty() {
             list = list.push(text(&self.visuals.error).color(color!(0xffbc8a)).size(15));
         }
@@ -493,16 +509,17 @@ impl App {
             .iter()
             .filter(|n| n.as_str() != self.data.nick)
         {
-            list = list.push(
+            list = list.push(panel(
                 row![
                     self.avatar(other, 38),
                     text(other).color(MUTED),
                     space::horizontal(),
                     action("Выбрать", Msg::SwitchProfile(other.clone()), false)
+                        .id(format!("profile-{other}"))
                 ]
                 .align_y(Alignment::Center)
                 .spacing(12),
-            );
+            ));
         }
         list.into()
     }

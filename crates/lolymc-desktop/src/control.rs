@@ -117,6 +117,11 @@ struct State {
     duration: f32,
 }
 
+// Slow down towards the destination. A reversal starts at the displayed color.
+pub fn ease_out(progress: f32) -> f32 {
+    1. - (1. - progress.clamp(0., 1.)).powi(3)
+}
+
 impl State {
     fn new(id: Id, bg: Color) -> Self {
         Self {
@@ -134,7 +139,7 @@ impl State {
     }
     fn color(&self, now: Instant) -> Color {
         let t = if motion() {
-            (now.saturating_duration_since(self.start).as_secs_f32() / self.duration).min(1.)
+            ease_out(now.saturating_duration_since(self.start).as_secs_f32() / self.duration)
         } else {
             1.
         };
@@ -500,8 +505,10 @@ impl Widget<Msg, Theme, Renderer> for PanelFade {
         _: mouse::Cursor,
         _: &Rectangle,
     ) {
-        if let Some(at) = tree.state.downcast_ref::<Transition>().at {
-            let remaining = (1. - at.elapsed().as_secs_f32() / 0.15).max(0.);
+        if motion()
+            && let Some(at) = tree.state.downcast_ref::<Transition>().at
+        {
+            let remaining = 1. - ease_out(at.elapsed().as_secs_f32() / 0.15);
             r.fill_quad(
                 renderer::Quad {
                     bounds: l.bounds(),
@@ -519,6 +526,21 @@ impl Widget<Msg, Theme, Renderer> for PanelFade {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motion_eases_into_a_stable_final_frame() {
+        assert_eq!(ease_out(-0.2), 0.);
+        assert_eq!(ease_out(0.), 0.);
+        assert_eq!(ease_out(1.), 1.);
+        assert_eq!(ease_out(1.2), 1.);
+        let steps = (0..=10)
+            .map(|i| ease_out(i as f32 / 10.))
+            .collect::<Vec<_>>();
+        for frame in steps.windows(3) {
+            assert!(frame[2] > frame[1]);
+            assert!(frame[2] - frame[1] < frame[1] - frame[0]);
+        }
+    }
 
     #[test]
     fn text_and_control_edges_have_contrast_on_dark_surfaces() {

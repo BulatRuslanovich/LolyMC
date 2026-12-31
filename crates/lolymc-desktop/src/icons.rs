@@ -29,6 +29,7 @@ pub enum Glyph {
     Play,
     Refresh,
     Arrow,
+    Down,
     Check,
     World,
     Log,
@@ -48,7 +49,7 @@ impl Glyph {
         static SYMBOLS: LazyLock<Vec<[Handle; 3]>> = LazyLock::new(|| {
             [
                 Library, Catalog, Activity, Import, Packs, Trash, Settings, Plus, Search, Star,
-                Grid, List, Play, Refresh, Arrow, Check, World, Log, Close,
+                Grid, List, Play, Refresh, Arrow, Down, Check, World, Log, Close,
             ]
             .map(|symbol| [0xb2afc5, 0xd3beff, 0x211532].map(|color| symbol.render(color)))
             .into()
@@ -188,6 +189,7 @@ impl Glyph {
                 line(&[(6, 6), (18, 18)]);
                 line(&[(18, 6), (6, 18)]);
             }
+            Down => line(&[(5, 9), (12, 16), (19, 9)]),
             Arrow => line(&[(9, 5), (16, 12), (9, 19)]),
         }
         let mut surface = Pixmap::new(72, 72).unwrap();

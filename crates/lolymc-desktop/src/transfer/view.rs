@@ -6,10 +6,7 @@ use crate::{
 };
 use iced::{
     Alignment, Color, Element, Fill, border, color,
-    widget::{
-        Column, checkbox, column, container, image, pick_list, progress_bar, row, space, text,
-        text_input,
-    },
+    widget::{Column, checkbox, column, container, image, progress_bar, row, space, text},
 };
 use lolymc_core::{
     content::{Issue, Severity},
@@ -305,36 +302,42 @@ impl App {
         if let Some(original) = state.original.as_deref() {
             return self.transfer_editor(col, original);
         }
-        col=col.push(card(column![
-            bold("Выберите папку одной сборки",19),
-            text("В ней должны быть instance.cfg и папка .minecraft или minecraft. Можно перетащить сборку в окно LolyMC.").size(15),
-            note("Сначала проверим версию игры, загрузчик, моды, миры и размер. Файлы останутся на месте.")
-        ].spacing(9))).push(checkbox(state.personal).label("Сохранить только миры и скриншоты")
-            .on_toggle(|v|Msg::Transfer(Action::Personal(v))));
-        if !state.source.as_os_str().is_empty() {
+        let chosen = !state.source.as_os_str().is_empty();
+        let select = button(
+            if chosen {
+                "Другая папка"
+            } else {
+                "Выбрать папку"
+            },
+            Action::Browse(Folder::Source),
+            !chosen,
+        );
+        let source = column![
+            bold("Выберите папку сборки", 21),
+            note("В ней должны быть instance.cfg и папка .minecraft или minecraft. Папку сборки можно перетащить в окно."),
+            select
+        ]
+        .spacing(16);
+        let options = column![
+            bold("Что перенести", 18),
+            checkbox(state.personal)
+                .label("Только миры и скриншоты")
+                .on_toggle(|v| Msg::Transfer(Action::Personal(v))),
+            note("Перед копированием проверим версию игры, загрузчик, моды, миры и размер сборки. Исходные файлы останутся на месте.")
+        ]
+        .spacing(12);
+        col = col
+            .push(crate::ui::feature(crate::ui::Motif::Compass, source))
+            .push(crate::ui::panel(options));
+        if chosen {
             col = col.push(
                 text(state.source.display().to_string())
                     .color(MUTED)
                     .size(15),
             );
         }
-        let chosen = !state.source.as_os_str().is_empty();
-        col.push(
-            row![
-                chosen.then(|| button("Проверить сборку", Action::Inspect, true)),
-                button(
-                    if chosen {
-                        "Другая папка"
-                    } else {
-                        "Выбрать папку"
-                    },
-                    Action::Browse(Folder::Source),
-                    !chosen
-                )
-            ]
-            .spacing(10),
-        )
-        .into()
+        col.push(chosen.then(|| button("Проверить сборку", Action::Inspect, true)))
+            .into()
     }
 
     fn transfer_editor<'a>(
@@ -378,12 +381,14 @@ impl App {
             )
             .push(
                 row![
-                    text_input("Например, 1.21.1", &state.game)
+                    crate::ui::field("Например, 1.21.1", &state.game)
                         .padding(11)
                         .on_input(|v| Msg::Transfer(Action::Game(v))),
-                    (!versions.is_empty()).then(|| pick_list(versions, None::<String>, |v| {
-                        Msg::Transfer(Action::Game(v))
-                    })
+                    (!versions.is_empty()).then(|| crate::ui::choice(
+                        versions,
+                        None::<String>,
+                        |v| { Msg::Transfer(Action::Game(v)) }
+                    )
                     .placeholder("Из списка")
                     .padding(11)
                     .width(160)),
@@ -417,12 +422,14 @@ impl App {
             let versions: Vec<_> = state.releases.iter().map(|r| r.version.clone()).collect();
             col = col.push(
                 row![
-                    text_input("Версия загрузчика", &state.loader)
+                    crate::ui::field("Версия загрузчика", &state.loader)
                         .padding(11)
                         .on_input(|v| Msg::Transfer(Action::Loader(v))),
-                    (!versions.is_empty()).then(|| pick_list(versions, None::<String>, |v| {
-                        Msg::Transfer(Action::Loader(v))
-                    })
+                    (!versions.is_empty()).then(|| crate::ui::choice(
+                        versions,
+                        None::<String>,
+                        |v| { Msg::Transfer(Action::Loader(v)) }
+                    )
                     .placeholder("Из списка")
                     .padding(11)
                     .width(155)),
@@ -460,7 +467,7 @@ impl App {
         .width(Fill);
         if let Some(entry) = plan.target() {
             head = head.push(text(edition(entry)).size(18)).push(
-                text_input("Название копии", &state.name)
+                crate::ui::field("Название копии", &state.name)
                     .padding(10)
                     .on_input(|name| Msg::Transfer(Action::Name(name))),
             );

@@ -2,7 +2,7 @@
 use crate::{
     App, Msg, Page,
     installer::size,
-    ui::{BASE, LILAC, MUTED, PANEL, action, bold, note},
+    ui::{BASE, LILAC, MUTED, Motif, PANEL, action, bold, empty, note, tab},
 };
 use iced::{
     Alignment, Element, Fill, Task, border, color,
@@ -427,9 +427,11 @@ impl State {
         match self.tab {
             Tab::Worlds => {
                 if self.catalog.worlds.is_empty() {
-                    body = body.push(note(
-                        "Здесь появятся миры из папки saves после первого сохранения в игре.",
-                    ))
+                    body = body.push(empty(
+                    Motif::Island,
+                    "Миров пока нет",
+                    "Сохраните мир в игре и обновите список. Здесь вы сможете открыть его папку или создать резервную копию.",
+                ))
                 }
                 for world in self.catalog.worlds.iter().skip(start).take(PER_PAGE) {
                     let name = &world.folder;
@@ -470,8 +472,10 @@ impl State {
             }
             Tab::Screenshots => {
                 if self.catalog.screenshots.is_empty() {
-                    body = body.push(note(
-                        "Скриншотов пока нет. Нажмите F2 в игре, затем обновите список.",
+                    body = body.push(empty(
+                        Motif::Island,
+                        "Скриншотов пока нет",
+                        "Нажмите F2 в игре и обновите список, чтобы увидеть первый снимок.",
                     ))
                 }
                 let end = (start + PER_PAGE).min(self.catalog.screenshots.len());
@@ -531,11 +535,15 @@ impl State {
                 }
                 body=body.push(controls).push(note("Хранятся на этом компьютере до ручного удаления. Перед восстановлением проверим целостность файлов."));
                 if self.count() == 0 {
-                    body = body.push(note(if kind == BackupKind::World {
-                        "Для создания копии выберите мир во вкладке «Миры»."
-                    } else {
-                        "Снимок сохраняет всю папку mods, включая отключённые файлы."
-                    }))
+                    body = body.push(empty(
+                        Motif::Parcel,
+                        "Резервных копий пока нет",
+                        if kind == BackupKind::World {
+                            "Для создания копии выберите мир во вкладке «Миры»."
+                        } else {
+                            "Снимок сохраняет всю папку mods, включая отключённые файлы."
+                        },
+                    ))
                 }
                 for backup in self
                     .catalog
@@ -558,16 +566,18 @@ impl App {
         let state = &self.worlds;
         let mut body = column![
             row![
-                action("Назад", Msg::Back, false),
-                space::horizontal(),
-                control("Обновить", Action::Refresh, false)
+                bold("Миры и снимки", 28).width(Fill),
+                control("Обновить", Action::Refresh, false),
+                action("Назад", Msg::Back, false)
             ]
-            .spacing(12),
-            bold("Миры и снимки", 29),
-            text(self.current().map_or("", |it| &it.name)).color(MUTED),
+            .spacing(10)
+            .align_y(Alignment::Center),
+            text(self.current().map_or("", |it| &it.name))
+                .color(LILAC)
+                .size(16),
         ]
         .width(Fill)
-        .spacing(14);
+        .spacing(16);
         if state.active.is_some() && state.active == state.target {
             body = body.push(
                 row![
@@ -592,13 +602,17 @@ impl App {
             return body.push(note("Проверяем папки и размеры файлов…")).into();
         }
         let mut tabs = row![].spacing(8);
-        for (label, tab) in [
+        for (label, kind) in [
             ("Миры", Tab::Worlds),
             ("Скриншоты", Tab::Screenshots),
             ("Копии миров", Tab::Copies(BackupKind::World)),
             ("Снимки модов", Tab::Copies(BackupKind::Mods)),
         ] {
-            tabs = tabs.push(control(label, Action::Switch(tab, 0), state.tab == tab));
+            tabs = tabs.push(tab(
+                label,
+                Msg::Worlds(Action::Switch(kind, 0)),
+                state.tab == kind,
+            ));
         }
         body = body.push(tabs);
         if state.count() > PER_PAGE {

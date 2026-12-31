@@ -165,11 +165,9 @@ impl Widget<Msg, Theme, Renderer> for Picture {
             return;
         };
         let builtin = self.image.is_none();
-        let opacity = tree
-            .state
-            .downcast_ref::<Fade>()
-            .start
-            .map_or(1., |t| (t.elapsed().as_secs_f32() / 0.15).min(1.));
+        let opacity = tree.state.downcast_ref::<Fade>().start.map_or(1., |t| {
+            control::ease_out(t.elapsed().as_secs_f32() / DURATION.as_secs_f32())
+        });
         if builtin && matches!(self.height, 44 | 104) && (1.0..=512.0).contains(&b.width) {
             let handle = tile(self.index, b.width.round() as u32, self.height);
             r.draw_image(
