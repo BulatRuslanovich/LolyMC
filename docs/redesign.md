@@ -13,6 +13,14 @@ The main action belongs to the instance named on the panel. During installation 
 
 [Empty library](empty.png) · [Grid](library.png) · [Compact list](list.png) · [Keyboard shortcuts](guide.md#library-shortcuts)
 
+## Custom cover preview
+
+Open an instance, choose a portrait PNG or a wide JPEG and scroll to the preview. At `0e8610a`, the preview could paint outside its frame and cover nearby controls. The preview now uses the same clipping as the saved cover. Save and Cancel stay above it.
+
+[Before](redesign/cover-preview-before.png) · [After](redesign/cover-preview-after.png)
+
+The Linux X11 release check used the Zenity file picker with a 320 × 1280 PNG and a 3000 × 260 JPEG. It covered scrolling, resizing to 920 × 620, saving, canceling a replacement, restarting and switching between grid and list. The original cover stayed byte-for-byte identical after cancellation. At 150% scale with reduced motion, the wide cover stayed within the preview and persisted after a restart. A headless tiny-skia regression test checks the actual pixels outside the preview for both aspect ratios.
+
 ## Installed mods
 
 [Installed files](redesign/details-mods.png) show the local name, version, authors, description, compatibility issues and enablement when available. Selecting a file opens the details beside the list or on a [separate page](redesign/details-mod.png). The examples use synthetic JARs and the launcher logo.

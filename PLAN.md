@@ -7,7 +7,7 @@
 | Active stages | 02 — redesign verification, 03 — reliability and 11 — release testing |
 | Build | `0.0.2-dev` on `master`. Local, unsigned, unpublished. |
 | Reliability | See [installation and offline checks](#installation-and-offline-checks) for results by platform. |
-| Interface | Adaptive library, job controls and native mod details implemented. See [screenshots and Linux measurements](docs/redesign.md). |
+| Interface | Adaptive library, job controls and native mod details implemented. Fixed [custom cover preview overflow](docs/redesign.md#custom-cover-preview). See [screenshots and Linux measurements](docs/redesign.md). |
 | Next | Verify the redesign on native Windows and interactive Linux, profile 60 Hz scrolling under load and test the [installer](docs/packaging.md) on clean Windows, including upgrade and rollback. Then finish localization and themes. |
 | Release blockers | Name clearance, project license, third-party notices and platform testing |
 | External dependency | Confirm [CurseForge API](https://docs.curseforge.com/rest-api/) access for a standalone desktop client. Keep manual import available. |
@@ -88,6 +88,7 @@ Start with these dimensions in logical pixels. Adjust them after checking real t
 | Type and controls | Use 28 px page headings, 20 px section headings, 15–16 px body text and 14 px metadata. Align labels and icons vertically in 40 px controls. Use a 4 px spacing scale and consistent 8/12/16 px radii. |
 
 - [x] Replace stretched artwork with proportional cropping in `artwork.rs`. Keep the tower and circular sun visible, match corner clipping and test custom covers from `visuals.rs`.
+- [x] Clip custom cover previews before saving. Test portrait PNG and panoramic JPEG selection, cancellation, saving and restart under X11. Check rendered pixels around the action buttons and margins.
 - [x] Use a near-black background, slightly lighter panels and lavender for the main action. Distinguish selection with an outline and marker. Give hover, focus, busy, error and disabled states distinct treatments. Target 4.5:1 text contrast and 3:1 for control boundaries and focus rings.
 - [x] Replace character-count truncation with available-width layout. Keep version and loader readable, expose full names on hover and focus, and test Russian and English labels. Avoid animated backgrounds and blur.
 
@@ -180,5 +181,7 @@ Use isolated libraries. Follow the [contributor checks](CONTRIBUTING.md) and rec
 | 2026-12-31 | Implemented the adaptive library, instance-specific actions, keyboard focus, motion settings, Inter, offline mod details and native Markdown. Linux passed 219 tests with four ignored by default. Two of those passed separately against live Modrinth metadata. Formatting, Clippy, doc tests and the Windows GNU cross-check passed. See [screenshots and timings](docs/redesign.md). |
 | 2026-12-31 | **Linux** — Tested Xvfb at 100–200% and headless Weston at 100% and 200%. Real 60 Hz presentation, interactive monitor changes, fractional Wayland scaling, sustained download and log traffic and a real game launch through the new controls remain open. |
 | 2026-12-31 | **Windows** — Native UI, scaling and performance remain untested for this redesign. The cross-check ran on Linux. |
+| 2026-12-31 | Fixed [custom cover preview overflow](docs/redesign.md#custom-cover-preview) and added a tiny-skia pixel regression test. Linux passed 220 tests with four ignored, formatting, Clippy and doc checks. Tested the release build on X11 at 100% and 150%. The native Wayland file chooser remains untested. |
+| 2026-12-31 | **Windows** — The GNU target cross-check passed on Linux. Native file selection, preview clipping and saving remain untested on Windows. |
 
 Update the handoff, checkboxes and journal after each session.

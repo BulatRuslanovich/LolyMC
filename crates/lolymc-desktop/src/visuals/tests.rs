@@ -201,3 +201,58 @@ fn refresh_does_not_replace_newer_edits_or_retarget_the_selection() {
     send(&mut app, Msg::Back);
     assert_eq!(app.page, Page::Details);
 }
+
+#[test]
+fn cover_preview_never_paints_over_the_buttons_or_page_margins() {
+    use iced::{
+        Color, Font, Pixels, Renderer, Size, Theme,
+        advanced::{mouse, renderer::Headless},
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = library(tmp.path());
+    send(&mut app, Msg::Select(0));
+    let path = tmp.path().join("Обложка.png");
+    let green = [0, 255, 0, 255];
+    for (width, height) in [(64, 512), (1024, 48)] {
+        ::image::RgbaImage::from_pixel(width, height, ::image::Rgba(green))
+            .save(&path)
+            .unwrap();
+        let task = app.drop_picture(path.clone());
+        finish(&mut app, task);
+        assert!(app.visuals.preview.is_some());
+
+        // Exercise the real raster backend. Layout bounds alone cannot detect
+        // an image that spills out of its widget when the renderer paints it.
+        let mut renderer = Renderer::new(Font::DEFAULT, Pixels(16.));
+        let mut ui = iced_runtime::UserInterface::build(
+            container(app.cover_controls()).padding(32),
+            Size::new(544., 360.),
+            Default::default(),
+            &mut renderer,
+        );
+        ui.draw(
+            &mut renderer,
+            &Theme::Dark,
+            &Default::default(),
+            mouse::Cursor::Unavailable,
+        );
+        let pixels = renderer.screenshot(Size::new(544, 360), 1., Color::BLACK);
+        // A 32 px inset surrounds the controls. The 40 px action row and
+        // 10 px gap must remain clear, including for a portrait source.
+        let top = 32 + 40 + 10;
+        let mut painted = 0;
+        for (i, &pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            if pixel == green {
+                let (x, y) = (i % 544, i / 544);
+                assert!(
+                    (32..512).contains(&x) && (top..top + 204).contains(&y),
+                    "{width} × {height} preview overflow at ({x}, {y})"
+                );
+                painted += 1;
+            }
+        }
+        // Leave room for antialiasing and the rounded corners.
+        assert!(painted > 480 * 204 * 95 / 100);
+    }
+}

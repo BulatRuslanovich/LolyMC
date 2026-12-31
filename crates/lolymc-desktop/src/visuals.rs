@@ -51,11 +51,8 @@ fn handle(pixels: Pixels) -> Handle {
     Handle::from_rgba(pixels.width(), pixels.height(), pixels.into_raw())
 }
 
-fn picture(handle: Handle, edge: u32) -> iced::widget::Image {
-    image(handle)
-        .content_fit(iced::ContentFit::Cover)
-        .width(Fill)
-        .height(edge)
+fn avatar_picture(handle: Handle, edge: u32) -> iced::widget::Image {
+    image(handle).width(edge).height(edge)
 }
 
 fn background(run: impl FnOnce() -> Action + Send + 'static) -> Task<Msg> {
@@ -345,8 +342,7 @@ impl App {
             .avatar_slot(nick)
             .and_then(|slot| self.visuals.cached(slot, false));
         if let Some(handle) = handle {
-            return picture(handle, edge)
-                .width(edge)
+            return avatar_picture(handle, edge)
                 .border_radius(edge as f32 * 0.3)
                 .into();
         }
@@ -387,36 +383,35 @@ impl App {
                 .into();
         }
         if self.visuals.editing.is_some() && self.visuals.editing == self.editing_slot() {
-            controls = if let Some(handle) = self.visuals.image.clone() {
-                if avatar {
-                    controls.push(picture(handle, 112).width(112))
-                } else {
-                    controls.push(picture(handle, 204))
+            let actions = row![
+                action(
+                    if self.visuals.preview.is_some() {
+                        "Сохранить изображение"
+                    } else {
+                        "Подтвердить"
+                    },
+                    Msg::Visuals(Action::Confirm),
+                    true
+                ),
+                action("Отмена", Msg::Visuals(Action::Discard), false)
+            ]
+            .spacing(10);
+            if let Some(handle) = self.visuals.image.clone() {
+                if !avatar {
+                    // Use the same explicit clip as saved covers. ContentFit::Cover
+                    // alone can draw outside the preview with tiny-skia.
+                    let preview = crate::artwork::cover(self.selected(), Some(handle), 204);
+                    return controls.push(actions).push(preview).into();
                 }
+                controls = controls.push(avatar_picture(handle, 112));
             } else {
-                controls.push(note(if avatar {
+                controls = controls.push(note(if avatar {
                     "Убрать аватар этого профиля?"
                 } else {
                     "Вернуть стандартную обложку?"
-                }))
-            };
-            return controls
-                .push(
-                    row![
-                        action(
-                            if self.visuals.preview.is_some() {
-                                "Сохранить изображение"
-                            } else {
-                                "Подтвердить"
-                            },
-                            Msg::Visuals(Action::Confirm),
-                            true
-                        ),
-                        action("Отмена", Msg::Visuals(Action::Discard), false)
-                    ]
-                    .spacing(10),
-                )
-                .into();
+                }));
+            }
+            return controls.push(actions).into();
         }
         let mut buttons = row![action(
             if avatar {
